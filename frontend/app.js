@@ -56,7 +56,8 @@ async function run(label, operation) {
   try {
     await operation()
   } catch (err) {
-    const message = `${label}失败：${err?.message || err}`
+    const detail = err?.message || String(err)
+    const message = label === '复制' ? detail : `${label}失败：${detail}`
     if (editor.open) editor.querySelector('output').textContent = message
     else notify(message, true)
   } finally {

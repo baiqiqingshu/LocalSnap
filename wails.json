@@ -4,7 +4,7 @@
   "outputfilename": "LocalSnap",
   "info": {
     "productName": "LocalSnap",
-    "productVersion": "0.2.0"
+    "productVersion": "0.2.1"
   },
   "frontend:dir": "frontend",
   "frontend:install": "",

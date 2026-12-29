@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
-	"time"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -107,18 +105,7 @@ func (a *App) Choose() (string, error) {
 func (a *App) Copy(text string) error {
 	a.clipboardMu.Lock()
 	defer a.clipboardMu.Unlock()
-	want := strings.ReplaceAll(text, "\r\n", "\n")
-	for _, ms := range []time.Duration{0, 20, 40, 80, 160, 200} {
-		time.Sleep(ms * time.Millisecond)
-		if runtime.ClipboardSetText(a.ctx, text) != nil {
-			continue
-		}
-		got, err := runtime.ClipboardGetText(a.ctx)
-		if err == nil && strings.ReplaceAll(got, "\r\n", "\n") == want {
-			return nil
-		}
-	}
-	return fmt.Errorf("无法复制文字，剪贴板可能被其他程序占用，请稍后重试。")
+	return copyClipboardText(text)
 }
 
 func (a *App) Paste(folder string) (string, error) {

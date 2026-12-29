@@ -17,15 +17,16 @@ import (
 )
 
 var (
-	clipUser32 = windows.NewLazySystemDLL("user32.dll")
-	clipKernel = windows.NewLazySystemDLL("kernel32.dll")
-	clipOpen   = clipUser32.NewProc("OpenClipboard")
-	clipClose  = clipUser32.NewProc("CloseClipboard")
-	clipFormat = clipUser32.NewProc("RegisterClipboardFormatW")
-	clipData   = clipUser32.NewProc("GetClipboardData")
-	clipSize   = clipKernel.NewProc("GlobalSize")
-	clipLock   = clipKernel.NewProc("GlobalLock")
-	clipUnlock = clipKernel.NewProc("GlobalUnlock")
+	clipUser32     = windows.NewLazySystemDLL("user32.dll")
+	clipKernel     = windows.NewLazySystemDLL("kernel32.dll")
+	clipOpen       = clipUser32.NewProc("OpenClipboard")
+	clipOpenWindow = clipUser32.NewProc("GetOpenClipboardWindow")
+	clipClose      = clipUser32.NewProc("CloseClipboard")
+	clipFormat     = clipUser32.NewProc("RegisterClipboardFormatW")
+	clipData       = clipUser32.NewProc("GetClipboardData")
+	clipSize       = clipKernel.NewProc("GlobalSize")
+	clipLock       = clipKernel.NewProc("GlobalLock")
+	clipUnlock     = clipKernel.NewProc("GlobalUnlock")
 )
 
 func pasteImage(folder string) (string, error) {
@@ -70,18 +71,64 @@ func pasteImage(folder string) (string, error) {
 	return "", errors.New("同名截图过多，无法生成新文件名")
 }
 
+// 调用者须锁定 OS 线程，并在成功后于同一线程关闭剪贴板。
+func openClipboardWithRetry(hwnd uintptr) error {
+	for delay := 10 * time.Millisecond; ; delay *= 2 {
+		ok, _, err := clipOpen.Call(hwnd)
+		if ok != 0 {
+			return nil
+		}
+		if delay <= 80*time.Millisecond {
+			time.Sleep(delay)
+			continue
+		}
+
+		window, pid := clipboardOpener()
+		if pid != 0 {
+			name := clipboardProcessName(pid)
+			// 查询进程名期间剪贴板可能已被关闭或换手。
+			if w, p := clipboardOpener(); w == window && p == pid {
+				if name != "" {
+					return fmt.Errorf("无法打开剪贴板，当前由 %s（PID %d）打开：%w", name, pid, err)
+				}
+				return fmt.Errorf("无法打开剪贴板，当前由进程 PID %d 打开：%w", pid, err)
+			}
+		}
+		return fmt.Errorf("无法打开剪贴板，请稍后重试：%w", err)
+	}
+}
+
+func clipboardOpener() (uintptr, uint32) {
+	window, _, _ := clipOpenWindow.Call()
+	if window == 0 {
+		return 0, 0
+	}
+	var pid uint32
+	if tid, err := windows.GetWindowThreadProcessId(windows.HWND(window), &pid); err != nil || tid == 0 {
+		return 0, 0
+	}
+	return window, pid
+}
+
+func clipboardProcessName(pid uint32) string {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(process)
+	buf := make([]uint16, 32768)
+	size := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(process, 0, &buf[0], &size); err != nil || size == 0 {
+		return ""
+	}
+	return filepath.Base(windows.UTF16ToString(buf[:size]))
+}
+
 func readClipboardImage() (image.Image, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	for i := 0; ; i++ {
-		ok, _, err := clipOpen.Call(0)
-		if ok != 0 {
-			break
-		}
-		if i == 9 {
-			return nil, fmt.Errorf("无法打开剪贴板，请稍后重试：%w", err)
-		}
-		time.Sleep(30 * time.Millisecond)
+	if err := openClipboardWithRetry(0); err != nil {
+		return nil, err
 	}
 	defer clipClose.Call()
 
