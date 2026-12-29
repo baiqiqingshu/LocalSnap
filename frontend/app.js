@@ -368,12 +368,22 @@ function askDelete() {
   list.textContent = paths().join('\n')
   confirmDelete.onclick = () => {
     confirmation.close()
-    run('删除图片或刷新目录', async () => {
+    run('移入回收站', async () => {
+      let result = `已移入回收站 ${ids.length} 张`
+      let failed = false
       try {
         await api.Recycle(ids)
-      } finally {
-        await scan(root)
+      } catch (err) {
+        failed = true
+        result = `移入回收站失败：${err?.message || String(err)}`
       }
+      try {
+        await scan(root)
+      } catch (err) {
+        return notify(`${result}；目录刷新失败，请按 F5 刷新：${err?.message || String(err)}`, true)
+      }
+      notify(result, failed)
+      if (!failed) noticeTimer = setTimeout(() => notify(''), 2500)
     })
   }
   confirmation.showModal()

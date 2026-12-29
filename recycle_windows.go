@@ -94,7 +94,7 @@ func verifyRecycleImage(path, id string) error {
 }
 
 func recycleHRESULT(method string, hr uintptr) error {
-	if uint32(hr) != 0 {
+	if int32(hr) < 0 {
 		return fmt.Errorf("%s 未成功 (HRESULT 0x%08X)", method, uint32(hr))
 	}
 	return nil
@@ -121,11 +121,17 @@ func recycleImage(path, id string) error {
 	if err := recycleHRESULT("SHCreateItemFromParsingName", hr); err != nil {
 		return err
 	}
+	if item == nil || item.table == nil {
+		return errors.New("未获取到 Shell 文件对象")
+	}
 	defer item.release()
 	hr, _, _ = recycleCreate.Call(uintptr(unsafe.Pointer(&recycleClass)), 0, 1,
 		uintptr(unsafe.Pointer(&recycleOpIID)), uintptr(unsafe.Pointer(&op)))
 	if err := recycleHRESULT("CoCreateInstance", hr); err != nil {
 		return err
+	}
+	if op == nil || op.table == nil {
+		return errors.New("未获取到 Shell 文件操作对象")
 	}
 	var pin runtime.Pinner
 	defer pin.Unpin()
@@ -170,8 +176,17 @@ func recycleImage(path, id string) error {
 	if err := recycleHRESULT("PostDeleteItem", sink.result); err != nil {
 		return err
 	}
-	if !sink.allowed || !sink.recycled {
+	if !sink.allowed || !sink.posted {
 		return errors.New("系统未确认图片已移入回收站")
+	}
+	if !sink.recycled {
+		// 仅对明确的回收状态允许缺少 newItem，不能把跳过当作成功。
+		if uint32(sink.result) != 0x00270008 || !sink.recycleFlag {
+			return errors.New("系统未确认图片已移入回收站")
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("无法确认图片已从原路径移出")
+		}
 	}
 	return nil
 }
@@ -181,6 +196,7 @@ type recycleSink struct {
 	table                   *[19]uintptr
 	refs                    int32
 	allowed, veto, recycled bool
+	posted, recycleFlag     bool
 	result                  uintptr
 }
 
@@ -196,8 +212,9 @@ func (s *recycleSink) query(iid *windows.GUID, out **recycleSink) uintptr {
 	return 0
 }
 
+const tsfDeleteRecycleIfPossible = 0x80
+
 func (s *recycleSink) preDelete(flags, item uintptr) uintptr {
-	const tsfDeleteRecycleIfPossible = 0x80
 	if flags&tsfDeleteRecycleIfPossible == 0 || s.allowed || s.veto {
 		s.veto = true
 		return 0x80004004 // E_ABORT
@@ -207,6 +224,8 @@ func (s *recycleSink) preDelete(flags, item uintptr) uintptr {
 }
 
 func (s *recycleSink) postDelete(flags, item, hr, newItem uintptr) uintptr {
+	s.posted = true
+	s.recycleFlag = flags&tsfDeleteRecycleIfPossible != 0
 	s.result = hr
 	s.recycled = newItem != 0
 	return 0
