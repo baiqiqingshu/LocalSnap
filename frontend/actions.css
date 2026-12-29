@@ -16,7 +16,7 @@
   font-size: 18px;
   line-height: 1.8;
 }
-#image-actions, #recycle-dialog {
+#image-actions, .recycle-dialog {
   color-scheme: dark;
   color: #f2f3f6;
   background: #20232b;
@@ -41,15 +41,15 @@
 #image-actions:focus, #image-actions button:focus { outline: none }
 #image-actions button:hover,
 #image-actions:not(:has(button:hover)) button:focus-visible,
-#recycle-dialog button:hover { background: #343945 }
+.recycle-dialog button:hover { background: #343945 }
 #image-actions .recycle { color: #ff7959; margin-top: 5px }
 #image-actions .recycle:hover,
 #image-actions:not(:has(button:hover)) .recycle:focus-visible { background: #ff79591a }
-#recycle-dialog { width: min(480px, 92vw); padding: 24px }
-#recycle-dialog::backdrop { background: #08090cb3 }
-#recycle-dialog h2 { margin: 0; font-size: 19px }
-#recycle-dialog p { color: #ced1db; line-height: 1.6 }
-#recycle-dialog pre {
+.recycle-dialog { width: min(480px, 92vw); padding: 24px }
+.recycle-dialog::backdrop { background: #08090cb3 }
+.recycle-dialog h2 { margin: 0; font-size: 19px }
+.recycle-dialog p { color: #ced1db; line-height: 1.6 }
+.recycle-dialog pre {
   max-height: 32vh;
   overflow: auto;
   padding: 12px;
@@ -60,7 +60,7 @@
   border-radius: 8px;
   background: #15171c;
 }
-#recycle-dialog div { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px }
-#recycle-dialog button { padding: 0 18px }
-#recycle-dialog .recycle { background: #ff7959; color: #15171c; font-weight: 600 }
-#recycle-dialog .recycle:hover { background: #ff9379 }
+.recycle-dialog div { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px }
+.recycle-dialog button { padding: 0 18px }
+.recycle-dialog .recycle { background: #ff7959; color: #15171c; font-weight: 600 }
+.recycle-dialog .recycle:hover { background: #ff9379 }

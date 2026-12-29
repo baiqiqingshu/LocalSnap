@@ -4,6 +4,7 @@ const folderType = 'application/x-localsnap-folder'
 const icons = {
   folder: 'M2 18V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z',
   arrow: 'M9 6l6 6-6 6',
+  trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
 }
 function icon(name) {
   const el = document.createElement('i')
@@ -14,7 +15,7 @@ function icon(name) {
 
 let resetDrag
 
-export function renderTree({root, dirs = [], folder, expanded, onSelect, onCreate, onMoveFolder, onMoveImages, onReorder}) {
+export function renderTree({root, dirs = [], folder, expanded, onSelect, onCreate, onDelete, onMenu, onMoveFolder, onMoveImages, onReorder}) {
   resetDrag?.()
   const tree = document.getElementById('tree')
   const nodes = new Map()
@@ -109,6 +110,7 @@ export function renderTree({root, dirs = [], folder, expanded, onSelect, onCreat
     const row = node.row = document.createElement('div')
     row.className = 'branch'
     row.dataset.key = key
+    row.oncontextmenu = event => onMenu(event, path)
     const toggle = document.createElement('button')
     const button = node.button = document.createElement('button')
     button.setAttribute('aria-pressed', String(node === selected))
@@ -136,6 +138,15 @@ export function renderTree({root, dirs = [], folder, expanded, onSelect, onCreat
     create.textContent = '+'
     create.onclick = () => onCreate(path)
     row.append(toggle, button, create)
+    if (node !== top) {
+      const remove = document.createElement('button')
+      remove.className = 'tree-delete'
+      remove.title = '删除目录 (Delete)'
+      remove.setAttribute('aria-label', `删除目录 ${path}`)
+      remove.append(icon('trash'))
+      remove.onclick = () => onDelete(path)
+      row.append(remove)
+    }
     container.append(row)
     if (!children.length) {
       toggle.style.visibility = 'hidden'

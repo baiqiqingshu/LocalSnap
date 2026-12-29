@@ -1,13 +1,15 @@
 #tree .branch { position: relative; border-radius: 9px }
-#sidebar #tree .tree-create {
+#sidebar #tree :is(.tree-create, .tree-delete) {
   flex: none; width: 22px; height: 22px; padding: 0; margin-left: 2px;
   justify-content: center; font-size: 17px; color: var(--muted);
   border-radius: 6px; opacity: 0; pointer-events: none;
 }
-#sidebar #tree .branch:is(:hover, :focus-within) .tree-create {
+#sidebar #tree .branch:is(:hover, :focus-within) :is(.tree-create, .tree-delete) {
   opacity: 1; pointer-events: auto;
 }
 #sidebar #tree .tree-create:hover { color: var(--accent); background: var(--hover) }
+#tree .tree-delete i { width: 14px; height: 14px }
+#sidebar #tree .tree-delete:is(:hover, :focus-visible) { color: #ff908a; background: #ff64551c }
 #tree .tree-dragging { opacity: .45 }
 #tree [data-drop="move"] {
   background: #ff795928; box-shadow: inset 0 0 0 1px var(--accent);

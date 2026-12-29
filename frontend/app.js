@@ -100,6 +100,8 @@ function buildTree() {
       filter()
     },
     onCreate,
+    onDelete: askDeleteFolder,
+    onMenu: openFolderMenu,
     onMoveFolder: (source, target) => move('移动目录', () => api.MoveFolder(source, target)),
     onMoveImages: (ids, target) => move('移动图片', () => api.MoveImages(ids, target), target),
     onReorder: (source, target, after) => reorder('dirs', [source], target, after),
@@ -400,6 +402,7 @@ function copy(ai) {
 
 const confirmation = document.createElement('dialog')
 confirmation.id = 'recycle-dialog'
+confirmation.className = 'recycle-dialog'
 confirmation.setAttribute('aria-labelledby', 'recycle-title')
 confirmation.innerHTML = `
   <h2 id="recycle-title"></h2>
@@ -441,30 +444,86 @@ function askDelete() {
 }
 $('delete').onclick = askDelete
 
+const folderDialog = document.createElement('dialog')
+folderDialog.id = 'folder-recycle-dialog'
+folderDialog.className = 'recycle-dialog'
+folderDialog.setAttribute('aria-labelledby', 'folder-recycle-title')
+folderDialog.innerHTML = `
+  <h2 id="folder-recycle-title">删除整个目录？</h2>
+  <p>以下整个目录及其所有子目录和文件（包括隐藏文件和非图片文件）均会移入系统回收站。</p>
+  <pre></pre>
+  <div><button autofocus>取消</button><button class="recycle">移至回收站</button></div>`
+document.body.append(folderDialog)
+const [cancelFolder, confirmFolder] = folderDialog.querySelectorAll('button')
+cancelFolder.onclick = () => folderDialog.close()
+function askDeleteFolder(path) {
+  if (busy || !path || document.querySelector('dialog[open]')) return
+  const key = normalize(path)
+  const node = nodes.get(key)
+  if (!node || key === normalize(root)) return
+  closeMenu()
+  const target = folderDialog.querySelector('pre')
+  target.textContent = path
+  confirmFolder.onclick = () => {
+    folderDialog.close()
+    run('目录移入回收站', async () => {
+      await api.RecycleFolder(path)
+      const current = normalize(folder)
+      if (current === key || current.startsWith(key + '/')) {
+        folder = nodes.get(node.parentKey)?.path || root
+      }
+      try {
+        await scan(root)
+      } catch (err) {
+        return notify(`目录已移入回收站；刷新失败，请按 F5 刷新：${err?.message || String(err)}`, true)
+      }
+      notify('目录已移入回收站')
+      noticeTimer = setTimeout(() => notify(''), 2500)
+    })
+  }
+  folderDialog.showModal()
+  target.scrollTop = 0
+  cancelFolder.focus()
+}
+
 const menu = document.createElement('div')
 menu.id = 'image-actions'
 menu.tabIndex = -1
 menu.hidden = true
 document.body.append(menu)
+let menuFolder = ''
 function closeMenu() {
   menu.hidden = true
+  menuFolder = ''
+}
+function openFolderMenu(event, path) {
+  event.preventDefault()
+  if (busy || document.querySelector('dialog[open]')) return
+  const actions = [['create', '新建子目录', () => onCreate(path)]]
+  if (path !== root) actions.push(['delete', '删除目录', () => askDeleteFolder(path)])
+  showMenu(event, actions, path)
 }
 function openMenu(event) {
   event.preventDefault()
   if (busy || !selected.length || document.querySelector('dialog[open]')) return
   const batch = selected.length > 1 ? '批量' : ''
-  menu.replaceChildren()
-  for (const [id, label] of [
+  showMenu(event, [
     ['paths', '复制路径'], ['ai', '复制给 AI'],
     ['favorite', batch + (allMarked() ? '取消收藏' : '收藏')],
     ['tags', '编辑标签'], ['delete', `${batch}删除（${selected.length} 张）`]
-  ]) {
+  ])
+}
+function showMenu(event, actions, path = '') {
+  menu.replaceChildren()
+  menuFolder = path
+  for (const [id, label, action] of actions) {
     const button = document.createElement('button')
     button.textContent = label
     if (id === 'delete') button.className = 'recycle'
     button.onclick = () => {
       closeMenu()
-      $(id).click()
+      if (action) action()
+      else $(id).click()
     }
     menu.append(button)
   }
@@ -513,9 +572,17 @@ document.addEventListener('keydown', event => {
   if (key === 'f5') action = refresh
   else if (event.ctrlKey && event.shiftKey && !event.altKey && key === 'n') action = () => onCreate(folder)
   else if (key === 'escape' && !menu.hidden) action = closeMenu
-  else if (!input && key === 'delete' && selected.length) action = () => {
-    closeMenu()
-    askDelete()
+  else if (!input && key === 'delete') {
+    const row = event.target.closest('#tree .branch')
+    const path = menuFolder || nodes.get(row?.dataset.key)?.path
+    if (row || path) action = () => {
+      closeMenu()
+      askDeleteFolder(path)
+    }
+    else if (selected.length) action = () => {
+      closeMenu()
+      askDelete()
+    }
   }
   else if (!input && event.ctrlKey && !event.altKey) {
     if (event.shiftKey && key === 'c') action = () => copy(false)

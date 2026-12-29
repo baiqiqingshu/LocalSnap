@@ -28,6 +28,10 @@ func (a *App) Recycle(ids []string) error {
 	if len(ids) == 0 {
 		return errors.New("未选择图片")
 	}
+	return a.withRecycleSession(func() error { return a.recycleImages(ids) })
+}
+
+func (a *App) withRecycleSession(run func() error) error {
 	v := windows.RtlGetVersion()
 	if v.MajorVersion < 6 || (v.MajorVersion == 6 && v.MinorVersion < 2) {
 		return errors.New("此系统不支持仅移入回收站")
@@ -41,7 +45,10 @@ func (a *App) Recycle(ids []string) error {
 		return fmt.Errorf("初始化回收站失败：%w", err)
 	}
 	defer windows.CoUninitialize()
+	return run()
+}
 
+func (a *App) recycleImages(ids []string) error {
 	seen := make(map[string]bool)
 	var failures []error
 	for _, id := range ids {
@@ -54,7 +61,7 @@ func (a *App) Recycle(ids []string) error {
 			failures = append(failures, fmt.Errorf("图片 %q 不在当前扫描中", id))
 			continue
 		}
-		if err := recycleImage(path, id); err != nil {
+		if err := recycleItem(path, "图片", func() error { return verifyRecycleImage(path, id) }); err != nil {
 			failures = append(failures, fmt.Errorf("%s：%w", path, err))
 			continue
 		}
@@ -69,14 +76,63 @@ func (a *App) Recycle(ids []string) error {
 	return nil
 }
 
+func (a *App) RecycleFolder(path string) error {
+	return a.withRecycleSession(func() error {
+		scanned := a.scanDirs[path]
+		if scanned == nil || path == a.scanRoot || !strings.HasPrefix(path, strings.TrimSuffix(a.scanRoot, `\`)+`\`) ||
+			!filepath.IsAbs(path) || len(filepath.VolumeName(path)) != 2 || filepath.Clean(path) != path ||
+			!validMoveName(filepath.Base(path)) {
+			return errors.New("只能回收当前图库中已扫描的子目录")
+		}
+		dirs := moveDirs{}
+		defer dirs.close()
+		if err := dirs.pin(a, filepath.Dir(path)); err != nil {
+			return err
+		}
+		// 源目录本身不能持有禁止删除的句柄，交给 Shell 前再次核对其身份。
+		verify := func() error {
+			if err := verifyRecycleDrive(path); err != nil {
+				return err
+			}
+			info, err := moveInfo(path)
+			if err != nil {
+				return err
+			}
+			if !info.IsDir() || !os.SameFile(info, scanned) {
+				return errors.New("源目录已变化，请重新扫描")
+			}
+			return nil
+		}
+		if err := recycleItem(path, "文件夹", verify); err != nil {
+			return err
+		}
+		a.mediaMu.Lock()
+		defer a.mediaMu.Unlock()
+		prefix := path + `\`
+		for id, image := range a.media {
+			if strings.HasPrefix(image, prefix) {
+				delete(a.media, id)
+			}
+		}
+		return nil
+	})
+}
+
+func verifyRecycleDrive(path string) error {
+	root, err := windows.UTF16PtrFromString(path[:3])
+	if err != nil || windows.GetDriveType(root) != windows.DRIVE_FIXED {
+		return errors.New("无法确认该磁盘支持回收站")
+	}
+	return nil
+}
+
 func verifyRecycleImage(path, id string) error {
 	if !filepath.IsAbs(path) || !isImage(path) || len(filepath.VolumeName(path)) != 2 ||
 		filepath.Clean(path) != path || strings.Contains(path[2:], ":") {
 		return errors.New("只支持本地磁盘上的图片绝对路径")
 	}
-	root, err := windows.UTF16PtrFromString(path[:3])
-	if err != nil || windows.GetDriveType(root) != windows.DRIVE_FIXED {
-		return errors.New("无法确认该磁盘支持回收站")
+	if err := verifyRecycleDrive(path); err != nil {
+		return err
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -106,9 +162,9 @@ func (c *recycleCOM) release() {
 	syscall.SyscallN(c.table[2], uintptr(unsafe.Pointer(c)))
 }
 
-// 每张图独立提交，避免批量操作的总 HRESULT 掩盖单项失败。
-func recycleImage(path, id string) error {
-	if err := verifyRecycleImage(path, id); err != nil {
+// 每项独立提交，避免批量操作的总 HRESULT 掩盖单项失败。
+func recycleItem(path, kind string, verify func() error) error {
+	if err := verify(); err != nil {
 		return err
 	}
 	name, err := windows.UTF16PtrFromString(path)
@@ -155,7 +211,7 @@ func recycleImage(path, id string) error {
 	if err := recycleHRESULT("DeleteItem", hr); err != nil {
 		return err
 	}
-	if err := verifyRecycleImage(path, id); err != nil {
+	if err := verify(); err != nil {
 		return err
 	}
 	hr, _, _ = syscall.SyscallN(vt[21], uintptr(unsafe.Pointer(op)))
@@ -177,15 +233,15 @@ func recycleImage(path, id string) error {
 		return err
 	}
 	if !sink.allowed || !sink.posted {
-		return errors.New("系统未确认图片已移入回收站")
+		return fmt.Errorf("系统未确认%s已移入回收站", kind)
 	}
 	if !sink.recycled {
 		// 仅对明确的回收状态允许缺少 newItem，不能把跳过当作成功。
 		if uint32(sink.result) != 0x00270008 || !sink.recycleFlag {
-			return errors.New("系统未确认图片已移入回收站")
+			return fmt.Errorf("系统未确认%s已移入回收站", kind)
 		}
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-			return errors.New("无法确认图片已从原路径移出")
+			return fmt.Errorf("无法确认%s已从原路径移出", kind)
 		}
 	}
 	return nil
