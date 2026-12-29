@@ -1,5 +1,10 @@
 import {Gallery} from './gallery.js'
 
+const actionStyle = document.createElement('link')
+actionStyle.rel = 'stylesheet'
+actionStyle.href = new URL('./actions.css', import.meta.url).href
+document.head.append(actionStyle)
+
 const $ = id => document.getElementById(id)
 const icons = {
   open: 'M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2M3 18l3-7h16l-3 9H3z',
@@ -36,7 +41,7 @@ $('gallery').hidden = true
 const gallery = new Gallery($('gallery'), selection => {
   selected = selection
   updateActions()
-})
+}, openMenu)
 
 function notify(text, error = false) {
   clearTimeout(noticeTimer)
@@ -49,6 +54,7 @@ function notify(text, error = false) {
 // Serialize bridge operations, including the refresh belonging to a paste.
 async function run(label, operation) {
   if (busy) return
+  closeMenu()
   busy = true
   const previous = document.activeElement
   notify('')
@@ -81,7 +87,7 @@ const allMarked = () => selected.length > 0 && selected.every(item => item.favor
 
 function updateActions() {
   $('count').textContent = `已选 ${selected.length} 张`
-  for (const id of ['favorite', 'tags', 'paths', 'ai']) $(id).disabled = !selected.length
+  for (const id of ['favorite', 'tags', 'paths', 'ai', 'delete']) $(id).disabled = !selected.length
   $('favorite').querySelector('span').textContent = allMarked() ? '取消收藏' : '收藏'
   $('favorite').classList.toggle('marked', allMarked())
 }
@@ -132,6 +138,7 @@ function buildTree(dirs) {
       else expanded.add(path)
       sync()
     }
+    button.ondblclick = () => toggle.click()
     sync()
   }
   $('tree').replaceChildren()
@@ -179,10 +186,10 @@ function show(marked) {
   filter()
 }
 
-async function scan(target, pasted = '') {
+async function scan(target, imported = []) {
   notify('正在扫描目录…')
   const data = await api.Scan(target)
-  if (data.root !== root || pasted) {
+  if (data.root !== root || imported.length) {
     favorites = false
     $('search').value = ''
   }
@@ -202,7 +209,7 @@ async function scan(target, pasted = '') {
   $('all').querySelector('small').textContent = items.length
   updateFavorites()
   filter()
-  if (pasted) gallery.select([pasted])
+  if (imported.length) gallery.select(imported)
   notify('')
 }
 function updateFavorites() {
@@ -224,9 +231,49 @@ function paste() {
     const target = folder || await api.Choose()
     if (!target) return
     const path = await api.Paste(target)
-    await scan(root || target, path)
+    await scan(root || target, [path])
   })
 }
+
+const dropHint = document.createElement('div')
+dropHint.id = 'drop-hint'
+dropHint.hidden = true
+document.body.append(dropHint)
+function hideDrop() {
+  dropHint.hidden = true
+}
+window.addEventListener('dragover', event => {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  if (busy || document.querySelector('dialog[open]')) return hideDrop()
+  if (dropHint.hidden) {
+    dropHint.textContent = folder ? `松开以导入图片到\n${folder}` : '松开后选择图片导入目录'
+    dropHint.hidden = false
+  }
+}, true)
+window.addEventListener('dragleave', event => {
+  if (!event.relatedTarget) hideDrop()
+}, true)
+for (const type of ['drop', 'dragend', 'blur']) window.addEventListener(type, hideDrop, true)
+window.runtime.OnFileDrop((_x, _y, files) => {
+  hideDrop()
+  if (!files?.length || busy || document.querySelector('dialog[open]')) return
+  run('导入图片或刷新目录', async () => {
+    const target = folder || await api.Choose()
+    if (!target) return
+    if (!root) await scan(target)
+    notify('正在导入图片…')
+    const result = await api.Import(folder, files)
+    const imported = result.paths || [], errors = result.errors || []
+    await scan(root || target, imported)
+    const summary = `已导入 ${imported.length} 张图片`
+    if (errors.length) notify(`${summary}，${errors.length} 项失败：${errors[0]}`, true)
+    else {
+      notify(summary)
+      noticeTimer = setTimeout(() => notify(''), 2500)
+    }
+  })
+}, false)
 
 function setMode(value) {
   waterfall = value
@@ -302,6 +349,79 @@ function copy(ai) {
   })
 }
 
+const confirmation = document.createElement('dialog')
+confirmation.id = 'recycle-dialog'
+confirmation.setAttribute('aria-labelledby', 'recycle-title')
+confirmation.innerHTML = `
+  <h2 id="recycle-title"></h2>
+  <p>此操作会将以下原文件移至系统回收站，不仅仅是从图库中移除。</p>
+  <pre></pre>
+  <div><button autofocus>取消</button><button class="recycle">移至回收站</button></div>`
+document.body.append(confirmation)
+const [cancelDelete, confirmDelete] = confirmation.querySelectorAll('button')
+cancelDelete.onclick = () => confirmation.close()
+function askDelete() {
+  if (busy || !selected.length || document.querySelector('dialog[open]')) return
+  const ids = selected.map(item => item.id)
+  $('recycle-title').textContent = `删除 ${ids.length} 张图片？`
+  const list = confirmation.querySelector('pre')
+  list.textContent = paths().join('\n')
+  confirmDelete.onclick = () => {
+    confirmation.close()
+    run('删除图片或刷新目录', async () => {
+      try {
+        await api.Recycle(ids)
+      } finally {
+        await scan(root)
+      }
+    })
+  }
+  confirmation.showModal()
+  list.scrollTop = 0
+  cancelDelete.focus()
+}
+$('delete').onclick = askDelete
+
+const menu = document.createElement('div')
+menu.id = 'image-actions'
+menu.hidden = true
+document.body.append(menu)
+function closeMenu() {
+  menu.hidden = true
+}
+function openMenu(event) {
+  event.preventDefault()
+  if (busy || !selected.length || document.querySelector('dialog[open]')) return
+  const batch = selected.length > 1 ? '批量' : ''
+  menu.replaceChildren()
+  for (const [id, label] of [
+    ['paths', '复制路径'], ['ai', '复制给 AI'],
+    ['favorite', batch + (allMarked() ? '取消收藏' : '收藏')],
+    ['tags', '编辑标签'], ['delete', `${batch}删除（${selected.length} 张）`]
+  ]) {
+    const button = document.createElement('button')
+    button.textContent = label
+    if (id === 'delete') button.className = 'recycle'
+    button.onclick = () => {
+      closeMenu()
+      $(id).click()
+    }
+    menu.append(button)
+  }
+  menu.hidden = false
+  menu.style.left = `${Math.max(6, Math.min(event.clientX, innerWidth - menu.offsetWidth - 6))}px`
+  menu.style.top = `${Math.max(6, Math.min(event.clientY, innerHeight - menu.offsetHeight - 6))}px`
+  menu.firstElementChild.focus({preventScroll: true})
+}
+document.addEventListener('pointerdown', event => {
+  if (!menu.contains(event.target)) closeMenu()
+}, true)
+menu.onfocusout = event => {
+  if (!menu.contains(event.relatedTarget)) closeMenu()
+}
+window.addEventListener('blur', closeMenu)
+window.addEventListener('resize', closeMenu)
+
 $('choose').onclick = choose
 $('refresh').onclick = refresh
 $('paste').onclick = paste
@@ -330,6 +450,11 @@ document.addEventListener('keydown', event => {
   const input = event.target.closest('input, textarea, [contenteditable]')
   let action
   if (key === 'f5') action = refresh
+  else if (key === 'escape' && !menu.hidden) action = closeMenu
+  else if (!input && key === 'delete' && selected.length) action = () => {
+    closeMenu()
+    askDelete()
+  }
   else if (!input && event.ctrlKey && !event.altKey) {
     if (event.shiftKey && key === 'c') action = () => copy(false)
     if (!event.shiftKey && key === 'v') action = paste

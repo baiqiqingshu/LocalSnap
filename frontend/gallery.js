@@ -15,7 +15,7 @@ const filename = item => item.path.split(/[\\/]/).pop()
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x))
 
 export class Gallery {
-  constructor(container, onSelection) {
+  constructor(container, onSelection, onContext) {
     this.notify = onSelection
     this.items = []
     this.selected = new Set()
@@ -35,7 +35,7 @@ export class Gallery {
     this.box = root.querySelector('.lg-box')
     this.empty = root.querySelector('.lg-empty')
     this.setupPreview()
-    this.setupSelection()
+    this.setupSelection(onContext)
     this.scroll.addEventListener('scroll', () => this.schedule(), { passive: true })
     this.observer = new ResizeObserver(() => this.schedule())
     this.observer.observe(this.scroll)
@@ -247,8 +247,17 @@ export class Gallery {
     this.commit(next)
   }
 
-  setupSelection() {
+  setupSelection(onContext) {
     const s = this.scroll
+    s.addEventListener('contextmenu', e => {
+      const card = e.target.closest('.lg-card')
+      if (!card) return
+      e.preventDefault()
+      const i = Number(card.dataset.index)
+      if (this.selected.has(i)) this.notifySelection()
+      else this.choose(i, false, false)
+      onContext?.(e)
+    })
     s.addEventListener('keydown', e => {
       const ctrl = e.ctrlKey || e.metaKey
       if (ctrl && e.key.toLowerCase() === 'a') {
@@ -349,6 +358,16 @@ export class Gallery {
       <div class="lg-tools">${button('minus','缩小')}<button type="button" data-action="actual" title="原始大小">100%</button>${button('plus','放大')}${button('fit','适应窗口')}</div>`
     this.root.append(viewer)
     const canvas = this.canvas = viewer.querySelector('.lg-canvas')
+    // Pointer capture can retarget an image click to the canvas while zoomed.
+    let blankPress
+    viewer.addEventListener('pointerdown', e => {
+      blankPress = !e.button && e.isPrimary && !e.target.closest('img, button') ? e : null
+    })
+    viewer.addEventListener('pointermove', e => {
+      if (blankPress && Math.hypot(e.clientX - blankPress.clientX, e.clientY - blankPress.clientY) > 4) {
+        blankPress = null
+      }
+    })
     viewer.addEventListener('click', e => {
       switch (e.target.closest('button')?.dataset.action) {
         case 'close': viewer.close(); break
@@ -358,7 +377,10 @@ export class Gallery {
         case 'minus': this.zoom(.8); break
         case 'actual': this.scale = 1; this.positionImage(); break
         case 'fit': this.scale = 0; this.positionImage(); break
+        default:
+          if (blankPress && !e.target.closest('img, button')) viewer.close()
       }
+      blankPress = null
     })
     viewer.addEventListener('keydown', e => {
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -378,6 +400,7 @@ export class Gallery {
     })
     canvas.addEventListener('wheel', e => {
       e.preventDefault()
+      blankPress = null
       const rect = canvas.getBoundingClientRect()
       this.zoom(e.deltaY > 0 ? .85 : 1/.85, e.clientX - rect.left - rect.width/2, e.clientY - rect.top - rect.height/2)
     }, {passive: false})

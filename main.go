@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	goruntime "runtime"
 	"sync"
 
 	"github.com/wailsapp/wails/v2"
@@ -23,6 +24,7 @@ type App struct {
 	db          *sql.DB
 	dbErr       error
 	scanMu      sync.Mutex
+	scanDirs    map[string]os.FileInfo
 	clipboardMu sync.Mutex
 	mediaMu     sync.RWMutex
 	media       map[string]string
@@ -34,17 +36,30 @@ func main() {
 	if a.db != nil {
 		defer a.db.Close()
 	}
+	// The tray window must belong to the thread running Wails' message loop.
+	goruntime.LockOSThread()
+	defer goruntime.UnlockOSThread()
+	tray := newSystemTray()
+	defer tray.destroy()
 	err := wails.Run(&options.App{
 		Title: "LocalSnap",
 		Width: 1280, Height: 830, MinWidth: 800, MinHeight: 560,
+		Frameless:        true,
+		DisableResize:    false,
+		BackgroundColour: options.NewRGB(0x15, 0x17, 0x1c),
+		DragAndDrop: &options.DragAndDrop{
+			EnableFileDrop: true,
+		},
 		AssetServer: &assetserver.Options{
 			Assets:  assets,
 			Handler: http.HandlerFunc(a.serveMedia),
 		},
 		OnStartup: func(ctx context.Context) {
 			a.ctx = ctx
+			tray.start(ctx)
 		},
-		Bind: []interface{}{a},
+		OnBeforeClose: tray.beforeClose,
+		Bind:          []interface{}{a},
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "启动 LocalSnap 失败：", err)

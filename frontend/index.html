@@ -89,15 +89,16 @@ The **licensor** is the individual or entity offering these terms, and the **sof
   <title>LocalSnap</title>
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./gallery.css">
+  <script type="module" src="./window.js"></script>
   <script type="module" src="./app.js"></script>
 </head>
 <body>
 <aside id="sidebar">
   <div class="brand">
     <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
-      <rect x="4" y="8" width="27" height="28" rx="7" fill="#f9c49d" transform="rotate(-15 18 22)"/>
+      <rect x="4" y="8" width="27" height="28" rx="7" fill="#a84938" transform="rotate(-15 18 22)"/>
       <g transform="rotate(7 23 17)">
-        <rect x="9" y="3" width="28" height="28" rx="7" fill="#ec603f"/>
+        <rect x="9" y="3" width="28" height="28" rx="7" fill="#ff7959"/>
         <circle cx="18" cy="12" r="3" fill="white"/>
         <path d="M13 25l6-7 4 3 5-7 6 9q0 4-5 4H17q-4 0-4-2" fill="white"/>
       </g>
@@ -121,29 +122,41 @@ The **licensor** is the individual or entity offering these terms, and the **sof
       <button id="waterfall" title="瀑布流" aria-pressed="false"><i data-icon="waterfall"></i></button>
     </div>
     <button id="refresh" title="刷新目录和图片 (F5)"><i data-icon="refresh"></i></button>
+    <div class="window-controls" role="group" aria-label="窗口控制">
+      <button id="minimise" title="最小化" aria-label="最小化">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.5h11"/></svg>
+      </button>
+      <button id="maximise" title="最大化" aria-label="最大化">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1"/></svg>
+        <svg viewBox="0 0 16 16" aria-hidden="true" hidden><rect x="2" y="5" width="9" height="9" rx="1"/><path d="M5 5V3q0-1 1-1h7q1 0 1 1v7q0 1-1 1h-2"/></svg>
+      </button>
+      <button id="quit" title="关闭到系统托盘" aria-label="关闭到系统托盘">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"/></svg>
+      </button>
+    </div>
   </header>
   <div id="stage">
     <div id="gallery"></div>
     <section id="empty" hidden>
       <svg viewBox="0 0 320 206" aria-hidden="true" class="art">
         <defs>
-          <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#f6aa87"/><stop offset=".66" stop-color="#ffdfb2"/></linearGradient>
+          <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#72465e"/><stop offset=".46" stop-color="#ff876a"/><stop offset=".75" stop-color="#ffdaab"/></linearGradient>
           <clipPath id="print"><rect x="87" y="44" width="149" height="110" rx="5"/></clipPath>
         </defs>
-        <ellipse cx="160" cy="182" rx="108" ry="9" fill="#eae6dd"/>
-        <circle cx="159" cy="104" r="98" fill="#f3ece2"/>
+        <ellipse cx="160" cy="182" rx="108" ry="9" fill="#101115"/>
+        <circle cx="159" cy="104" r="98" fill="#20232b"/>
         <g transform="rotate(-15 130 104)">
-          <rect x="49" y="35" width="164" height="137" rx="10" fill="#fff" stroke="#e6dfd4"/>
-          <rect x="57" y="43" width="148" height="109" rx="5" fill="#a9c9ca"/>
+          <rect x="49" y="35" width="164" height="137" rx="10" fill="#303641" stroke="#505965"/>
+          <rect x="57" y="43" width="148" height="109" rx="5" fill="#475c68"/>
           <path d="M57 123l42-47 66 76H62q-5 0-5-5" fill="#66878e"/>
         </g>
         <g transform="rotate(17 188 108)">
-          <rect x="108" y="33" width="164" height="137" rx="10" fill="white" stroke="#e6dfd4"/>
-          <rect x="116" y="41" width="148" height="109" rx="5" fill="#e8bf99"/>
+          <rect x="108" y="33" width="164" height="137" rx="10" fill="#38303a" stroke="#655462"/>
+          <rect x="116" y="41" width="148" height="109" rx="5" fill="#955c54"/>
           <path d="M264 97q-37-15-79 53h74q5 0 5-5" fill="#cf8662"/>
         </g>
-        <g transform="rotate(-4 160 104)" style="filter:drop-shadow(0 6px 5px #42342a26)">
-          <rect x="78" y="35" width="167" height="142" rx="10" fill="white"/>
+        <g transform="rotate(-4 160 104)" style="filter:drop-shadow(0 6px 5px #0006)">
+          <rect x="78" y="35" width="167" height="142" rx="10" fill="#353946" stroke="#626674"/>
           <g clip-path="url(#print)">
             <rect x="87" y="44" width="149" height="110" fill="url(#sky)"/>
             <circle cx="188" cy="78" r="19" fill="#fff5d4"/>
@@ -167,7 +180,12 @@ The **licensor** is the individual or entity offering these terms, and the **sof
   <footer>
     <span id="count">已选 0 张</span>
     <button id="favorite" disabled><i data-icon="heart"></i><span>收藏</span></button>
-    <button id="tags" disabled><i data-icon="tag"></i>编辑标签</button>
+    <button id="tags" title="编辑标签" disabled><i data-icon="tag"></i><span>编辑标签</span></button>
+    <button id="delete" title="移到回收站 (Delete)" aria-label="移到回收站" disabled>
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 6h18M9 6V4q0-1 1-1h4q1 0 1 1v2M5 6l1 13q.2 2 2 2h8q1.8 0 2-2l1-13M10 10v7m4-7v7"/>
+      </svg><span>删除</span>
+    </button>
     <!-- DawnUI · Copy Done -->
     <div class="cpy"><div class="cpy-tip">已复制到剪贴板</div>
       <button class="cpy-btn" id="paths" title="复制路径 (Ctrl+Shift+C)" disabled>

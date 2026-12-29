@@ -179,6 +179,7 @@ func (a *App) Scan(root string) (ScanResult, error) {
 		return out, err
 	}
 	out.Root = root
+	dirs := make(map[string]os.FileInfo)
 	var files []imageFile
 	// 复用目录列表作为扫描队列；Windows 目录枚举已包含文件时间和大小。
 	for i := -1; i < len(out.Dirs); i++ {
@@ -193,14 +194,18 @@ func (a *App) Scan(root string) (ScanResult, error) {
 			}
 			continue
 		}
+		info, statErr := d.Stat()
 		entries, err := d.ReadDir(-1)
 		d.Close()
 		if err != nil && i < 0 {
 			return out, fmt.Errorf("扫描根目录失败：%w", err)
 		}
+		if err == nil && statErr == nil {
+			dirs[dir] = info
+		}
 		for _, e := range entries {
 			// Windows 联接为 ModeIrregular，符号链接为 ModeSymlink。
-			if e.Type() == os.ModeDir {
+			if e.Type() == os.ModeDir && !strings.HasPrefix(e.Name(), ".") {
 				out.Dirs = append(out.Dirs, filepath.Join(dir, e.Name()))
 			} else if e.Type().IsRegular() && isImage(e.Name()) {
 				info, err := e.Info()
@@ -234,6 +239,7 @@ func (a *App) Scan(root string) (ScanResult, error) {
 	if err := a.put("root", root); err != nil {
 		return out, err
 	}
+	a.scanDirs = dirs
 	a.mediaMu.Lock()
 	a.media = media
 	a.mediaMu.Unlock()
