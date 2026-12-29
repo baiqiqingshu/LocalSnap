@@ -89,6 +89,7 @@ The **licensor** is the individual or entity offering these terms, and the **sof
   <title>LocalSnap</title>
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./gallery.css">
+  <link rel="stylesheet" href="./tree.css">
   <script type="module" src="./window.js"></script>
   <script type="module" src="./app.js"></script>
 </head>
@@ -109,7 +110,10 @@ The **licensor** is the individual or entity offering these terms, and the **sof
     <button id="all" aria-pressed="true"><i data-icon="photo"></i>全部图片<small>0</small></button>
     <button id="favorites" aria-pressed="false"><i data-icon="heart"></i>我的收藏<small>0</small></button>
   </nav>
-  <div class="caption">文件夹<span>含子目录</span></div>
+  <div class="caption">文件夹
+    <button id="new-folder" title="新建文件夹 (Ctrl+Shift+N)" aria-label="新建文件夹" aria-keyshortcuts="Control+Shift+N">+</button>
+    <span>含子目录</span>
+  </div>
   <div id="tree"><p>尚未打开目录</p></div>
   <button id="paste" title="将剪贴板图片保存到当前目录"><i data-icon="paste"></i>粘贴图片<kbd>Ctrl V</kbd></button>
 </aside>

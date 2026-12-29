@@ -41,7 +41,13 @@ func openLibrary() (*sql.DB, error) {
 			path TEXT PRIMARY KEY,
 			favorite INTEGER NOT NULL DEFAULT 0,
 			tags TEXT NOT NULL DEFAULT ''
-		);`)
+		);
+		CREATE TABLE IF NOT EXISTS gallery_order (
+			root TEXT NOT NULL, kind TEXT NOT NULL,
+			path TEXT NOT NULL, position INTEGER NOT NULL,
+			PRIMARY KEY(root,kind,path)
+		);
+		CREATE INDEX IF NOT EXISTS gallery_order_path ON gallery_order(path);`)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("初始化图库数据库失败：%w", err)
@@ -215,10 +221,21 @@ func (a *App) Scan(root string) (ScanResult, error) {
 			}
 		}
 	}
+	images, folders, err := a.loadOrder(root)
+	if err != nil {
+		return out, fmt.Errorf("读取图库顺序失败：%w", err)
+	}
 	sort.Slice(out.Dirs, func(i, j int) bool {
+		if x, y := folders[out.Dirs[i]], folders[out.Dirs[j]]; x != y {
+			return y == 0 || x != 0 && x < y
+		}
 		return strings.ToLower(out.Dirs[i]) < strings.ToLower(out.Dirs[j])
 	})
 	sort.Slice(files, func(i, j int) bool {
+		// 未排过序的新图片位置为 0，按原时间顺序置顶。
+		if x, y := images[files[i].path], images[files[j].path]; x != y {
+			return x < y
+		}
 		if files[i].mtime == files[j].mtime {
 			return files[i].path > files[j].path
 		}
@@ -239,6 +256,8 @@ func (a *App) Scan(root string) (ScanResult, error) {
 	if err := a.put("root", root); err != nil {
 		return out, err
 	}
+	a.scanRoot = root
+	a.scanDirPaths = out.Dirs
 	a.scanDirs = dirs
 	a.mediaMu.Lock()
 	a.media = media

@@ -1,4 +1,5 @@
 const GAP = 16, CAPTION = 34
+const IMAGE_TYPE = 'application/x-localsnap-images'
 const icons = {
   check: 'M5 12l5 5L20 7',
   heart: 'M12 21S2 15 2 8a5.5 5.5 0 0 1 10-3 5.5 5.5 0 0 1 10 3c0 7-10 13-10 13Z',
@@ -15,7 +16,7 @@ const filename = item => item.path.split(/[\\/]/).pop()
 const clamp = (x, min, max) => Math.max(min, Math.min(max, x))
 
 export class Gallery {
-  constructor(container, onSelection, onContext) {
+  constructor(container, onSelection, onContext, onReorder) {
     this.notify = onSelection
     this.items = []
     this.selected = new Set()
@@ -36,6 +37,7 @@ export class Gallery {
     this.empty = root.querySelector('.lg-empty')
     this.setupPreview()
     this.setupSelection(onContext)
+    this.setupReorder(onReorder)
     this.scroll.addEventListener('scroll', () => this.schedule(), { passive: true })
     this.observer = new ResizeObserver(() => this.schedule())
     this.observer.observe(this.scroll)
@@ -57,6 +59,7 @@ export class Gallery {
     const cursor = this.items[this.cursor]?.path
     const preview = this.viewer.open && this.items[this.current]?.path
     this.stopDrag()
+    this.endReorder()
     this.items = items
     this.anchor = this.cursor = -1
     const next = new Set()
@@ -181,7 +184,8 @@ export class Gallery {
       node.style.cssText = `width:${this.w}px;height:${h}px;transform:translate(${left}px,${top}px)`
     })
     for (const [i, node] of this.nodes) {
-      if (!keep.has(i)) {
+      // Keep the native drag source mounted until dragend, even when scrolled away.
+      if (!keep.has(i) && node !== this.dragSource) {
         node.remove()
         this.nodes.delete(i)
       }
@@ -193,6 +197,7 @@ export class Gallery {
     const item = this.items[i]
     const node = document.createElement('div')
     node.className = 'lg-card'
+    node.draggable = true
     node.dataset.index = i
     node.setAttribute('role', 'option')
     node.setAttribute('aria-selected', this.selected.has(i))
@@ -279,15 +284,27 @@ export class Gallery {
       const card = e.target.closest('.lg-card')
       if (card) this.open(Number(card.dataset.index))
     })
+    let collapse
+    s.addEventListener('click', e => {
+      if (collapse && collapse === e.target.closest('.lg-card')) {
+        this.choose(Number(collapse.dataset.index), false, false)
+      }
+      collapse = null
+    })
+    s.addEventListener('dragstart', () => { collapse = null })
     s.addEventListener('pointerdown', e => {
       if (e.button || !e.isPrimary) return
+      collapse = null
       const bounds = s.getBoundingClientRect()
       if (e.clientX - bounds.left >= s.clientWidth) return
       s.focus({preventScroll: true})
       const card = e.target.closest('.lg-card')
       const ctrl = e.ctrlKey || e.metaKey
       if (card) {
-        this.choose(Number(card.dataset.index), ctrl || !!e.target.closest('.lg-check'), e.shiftKey)
+        const i = Number(card.dataset.index)
+        const additive = ctrl || !!e.target.closest('.lg-check')
+        if (!additive && !e.shiftKey && this.selected.has(i)) collapse = card
+        else this.choose(i, additive, e.shiftKey)
         return
       }
       if (!ctrl && !e.shiftKey) this.clear()
@@ -311,6 +328,90 @@ export class Gallery {
     s.addEventListener('lostpointercapture', e => {
       if (this.drag?.id === e.pointerId) this.stopDrag()
     })
+  }
+
+  setupReorder(onReorder) {
+    const s = this.scroll
+    const line = document.createElement('div')
+    line.className = 'lg-insert'
+    line.hidden = true
+    s.append(line)
+    let ids, frame
+    const leave = () => {
+      cancelAnimationFrame(frame)
+      line.hidden = true
+    }
+    this.endReorder = () => {
+      leave()
+      if (this.dragSource) this.schedule()
+      this.dragSource = ids = null
+    }
+    s.addEventListener('dragstart', e => {
+      const card = e.target.closest('.lg-card')
+      if (!card) return
+      const i = Number(card.dataset.index)
+      if (!this.selected.has(i)) return e.preventDefault()
+      this.dragSource = card
+      ids = [...this.selected].sort((a, b) => a - b).map(j => String(this.items[j].id))
+      e.dataTransfer.setData(IMAGE_TYPE, JSON.stringify(ids))
+      e.dataTransfer.effectAllowed = 'move'
+      const badge = document.createElement('div')
+      badge.className = 'lg-drag-count'
+      badge.textContent = `${ids.length} 张图片`
+      this.root.append(badge)
+      e.dataTransfer.setDragImage(badge, 0, 0)
+      requestAnimationFrame(() => badge.remove())
+    })
+    s.addEventListener('dragend', this.endReorder)
+    const internal = e => ids && e.dataTransfer.types.includes(IMAGE_TYPE) &&
+      !e.dataTransfer.types.includes('Files')
+    const indicate = (x, y) => {
+      const bounds = s.getBoundingClientRect()
+      const my = y - bounds.top
+      const old = s.scrollTop
+      s.scrollTop += clamp(my - 40, -16, 0) + clamp(my - s.clientHeight + 40, 0, 16)
+      const {index, after} = this.dropPosition(x, y)
+      const {left, top, h} = this.rect(index)
+      const edge = left + (after ? this.w + GAP / 2 : -GAP / 2)
+      line.style.cssText = `left:${edge}px;top:${top}px;height:${h}px`
+      line.hidden = false
+      if (old !== s.scrollTop) frame = requestAnimationFrame(() => indicate(x, y))
+    }
+    s.addEventListener('dragover', e => {
+      if (!internal(e)) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      cancelAnimationFrame(frame)
+      indicate(e.clientX, e.clientY)
+    })
+    s.addEventListener('dragleave', e => {
+      if (!s.contains(e.relatedTarget)) leave()
+    })
+    s.addEventListener('drop', e => {
+      if (!internal(e)) return
+      e.preventDefault()
+      const {index, after} = this.dropPosition(e.clientX, e.clientY)
+      const moved = ids
+      this.endReorder()
+      onReorder?.(moved, String(this.items[index].id), after)
+    })
+  }
+
+  dropPosition(x, y) {
+    if (this.dirty) this.render()
+    const bounds = this.stage.getBoundingClientRect()
+    x = clamp(x - bounds.left, GAP, this.width - GAP)
+    y = Math.max(GAP, y - bounds.top)
+    // Include half the gutter on either side. Empty space past the cards appends.
+    let index = this.items.length - 1, after = true
+    this.visit(y - GAP, y + GAP, i => {
+      const {left, top, h} = this.rect(i)
+      if (y < top - GAP / 2 || y >= top + h + GAP / 2) return
+      if (x < left - GAP / 2 || x >= left + this.w + GAP / 2) return
+      index = i
+      after = x >= left + this.w / 2
+    })
+    return {index, after}
   }
 
   stopDrag() {

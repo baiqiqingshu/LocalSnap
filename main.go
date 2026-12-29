@@ -20,14 +20,16 @@ import (
 var assets embed.FS
 
 type App struct {
-	ctx         context.Context
-	db          *sql.DB
-	dbErr       error
-	scanMu      sync.Mutex
-	scanDirs    map[string]os.FileInfo
-	clipboardMu sync.Mutex
-	mediaMu     sync.RWMutex
-	media       map[string]string
+	ctx          context.Context
+	db           *sql.DB
+	dbErr        error
+	scanMu       sync.Mutex
+	scanRoot     string
+	scanDirPaths []string
+	scanDirs     map[string]os.FileInfo
+	clipboardMu  sync.Mutex
+	mediaMu      sync.RWMutex
+	media        map[string]string
 }
 
 func main() {

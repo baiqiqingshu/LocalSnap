@@ -114,6 +114,25 @@
   color: var(--lg-accent);
 }
 .ls-gallery .lg-heart svg { width: 14px; fill: currentColor; }
+.ls-gallery .lg-insert {
+  position: absolute;
+  pointer-events: none;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--lg-accent);
+}
+.ls-gallery .lg-drag-count {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  background: var(--lg-accent);
+  color: var(--lg-paper);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-weight: 600;
+}
 .ls-gallery .lg-box {
   position: absolute;
   pointer-events: none;

@@ -1,4 +1,5 @@
 import {Gallery} from './gallery.js'
+import {renderTree} from './tree.js'
 
 const actionStyle = document.createElement('link')
 actionStyle.rel = 'stylesheet'
@@ -8,8 +9,6 @@ document.head.append(actionStyle)
 const $ = id => document.getElementById(id)
 const icons = {
   open: 'M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2M3 18l3-7h16l-3 9H3z',
-  folder: 'M2 18V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z',
-  arrow: 'M9 6l6 6-6 6',
   photo: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Zm-2 14 5-5 4 4 5-6 4 5M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
   heart: 'M12 21S2 15 2 9a5.4 5.4 0 0 1 10-3 5.4 5.4 0 0 1 10 3c0 6-10 12-10 12Z',
   paste: 'M8 5H5a1 1 0 0 0-1 1v14q0 1 1 1h14q1 0 1-1V6a1 1 0 0 0-1-1h-3M8 3h8v4H8zM8 12h8m-8 4h5',
@@ -33,15 +32,15 @@ document.querySelectorAll('[data-icon]').forEach(el => draw(el, el.dataset.icon)
 const api = window.go.main.App
 const defaultRequest = '请分析以下交易截图，归纳其中共同的做空特征，并结合具体截图说明入场信号和风险。'
 let root = '', folder = '', request = defaultRequest
-let items = [], selected = [], favorites = false, waterfall = false
-let expanded = new Set(), nodes = new Map()
+let items = [], visible = [], selected = [], favorites = false, waterfall = false
+let dirs = [], expanded = new Set(), nodes = new Map()
 let busy = false, noticeTimer, copyTimer, searchTimer
 const editor = $('editor')
 $('gallery').hidden = true
 const gallery = new Gallery($('gallery'), selection => {
   selected = selection
   updateActions()
-}, openMenu)
+}, openMenu, (ids, target, after) => reorder('images', ids, target, after))
 
 function notify(text, error = false) {
   clearTimeout(noticeTimer)
@@ -92,57 +91,99 @@ function updateActions() {
   $('favorite').classList.toggle('marked', allMarked())
 }
 
-function buildTree(dirs) {
-  nodes = new Map([root, ...dirs].map(path => [normalize(path), {path, children: []}]))
-  const top = nodes.get(normalize(root))
-  for (const [key, node] of nodes) {
-    if (node === top) continue
-    const parent = nodes.get(key.slice(0, key.lastIndexOf('/'))) || top
-    parent.children.push(node)
-  }
-  if (!nodes.has(normalize(folder))) folder = root
-  function render(node, container) {
-    const {path, children} = node
-    const row = document.createElement('div')
-    row.className = 'branch'
-    const toggle = document.createElement('button')
-    const button = document.createElement('button')
-    node.button = button
-    pressed(button, path === folder)
-    button.title = path
-    const label = document.createElement('span')
-    label.textContent = nameOf(path)
-    button.append(draw(document.createElement('i'), 'folder'), label)
-    button.onclick = () => {
+function buildTree() {
+  if (folder !== root && !dirs.includes(folder)) folder = root
+  nodes = renderTree({
+    root, dirs, folder, expanded,
+    onSelect(path) {
       folder = path
       filter()
+    },
+    onCreate,
+    onMoveFolder: (source, target) => move('移动目录', () => api.MoveFolder(source, target)),
+    onMoveImages: (ids, target) => move('移动图片', () => api.MoveImages(ids, target), target),
+    onReorder: (source, target, after) => reorder('dirs', [source], target, after),
+  })
+}
+
+function onCreate(parent) {
+  if (busy || document.querySelector('dialog[open]')) return
+  if (!parent) return notify('请先打开目录', true)
+  closeMenu()
+  const field = $('tag-input')
+  $('prompt').hidden = true
+  field.hidden = false
+  field.value = ''
+  $('edit-title').textContent = '新建文件夹'
+  $('hint').textContent = `创建位置：${parent}`
+  const output = editor.querySelector('output')
+  output.textContent = ''
+  editor.querySelector('form').onsubmit = event => {
+    event.preventDefault()
+    const name = field.value.trim()
+    if (!name) {
+      output.textContent = '请输入文件夹名称'
+      return field.focus()
     }
-    row.append(toggle, button)
-    container.append(row)
-    if (!children.length) {
-      toggle.style.visibility = 'hidden'
-      return
-    }
-    toggle.title = '展开或折叠子目录'
-    toggle.append(draw(document.createElement('i'), 'arrow'))
-    const group = document.createElement('div')
-    group.className = 'children'
-    container.append(group)
-    function sync() {
-      group.hidden = !expanded.has(path)
-      toggle.setAttribute('aria-expanded', String(!group.hidden))
-      if (!group.hidden && !group.hasChildNodes()) children.forEach(child => render(child, group))
-    }
-    toggle.onclick = () => {
-      if (expanded.has(path)) expanded.delete(path)
-      else expanded.add(path)
-      sync()
-    }
-    button.ondblclick = () => toggle.click()
-    sync()
+    run('新建文件夹', async () => {
+      const path = await api.CreateFolder(parent, name)
+      editor.close()
+      await scan(root, [], path)
+    })
   }
-  $('tree').replaceChildren()
-  render(top, $('tree'))
+  editor.showModal()
+  field.focus()
+}
+
+function move(label, operation, imageTarget) {
+  return run(label, async () => {
+    let result
+    try {
+      result = await operation()
+    } catch (error) {
+      // A batch may have moved some files before failing.
+      try { await scan(root) } catch (refreshError) {
+        throw new Error(`${error.message || error}；刷新失败：${refreshError.message || refreshError}`)
+      }
+      throw error
+    }
+    if (imageTarget) await scan(root, result, imageTarget)
+    else await scan(root, [], result)
+  })
+}
+
+function reorder(kind, ids, target, after) {
+  const images = kind === 'images'
+  const all = images ? items : dirs
+  const key = entry => images ? String(entry.id) : entry
+  const parent = path => path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')))
+  const scope = images ? visible : dirs.filter(path => parent(path) === parent(target))
+  const wanted = new Set(ids.map(String))
+  target = String(target)
+  if (!wanted.size || wanted.has(target)) return
+  const moving = [], rest = []
+  for (const entry of scope) {
+    if (wanted.has(key(entry))) moving.push(entry)
+    else rest.push(entry)
+  }
+  const index = rest.findIndex(entry => key(entry) === target)
+  if (index < 0 || moving.length !== wanted.size) return
+  const at = index + (after ? 1 : 0)
+  const sorted = rest.slice(0, at).concat(moving, rest.slice(at))
+  // Replace only visible slots; filtered images and unrelated branches stay put.
+  const slots = new Set(scope)
+  let i = 0
+  const next = all.map(entry => slots.has(entry) ? sorted[i++] : entry)
+  return run('保存排序', async () => {
+    await api.SaveOrder(kind, images ? next.map(item => item.path) : next)
+    if (images) {
+      items = next
+      filter()
+    } else {
+      dirs = next
+      buildTree()
+    }
+  })
 }
 
 function filter() {
@@ -150,7 +191,7 @@ function filter() {
   searchTimer = null
   const query = $('search').value.trim().toLowerCase()
   const prefix = folder === root ? '' : normalize(folder) + '/'
-  const visible = !favorites && !prefix && !query ? items : items.filter(item =>
+  visible = !favorites && !prefix && !query ? items : items.filter(item =>
     (!favorites || item.favorite) &&
     (!prefix || item.normalizedPath.startsWith(prefix)) &&
     (!query || item.searchPath.includes(query) || item.searchTags.includes(query)))
@@ -186,10 +227,10 @@ function show(marked) {
   filter()
 }
 
-async function scan(target, imported = []) {
+async function scan(target, imported = [], reveal = '') {
   notify('正在扫描目录…')
   const data = await api.Scan(target)
-  if (data.root !== root || imported.length) {
+  if (data.root !== root || imported.length || reveal) {
     favorites = false
     $('search').value = ''
   }
@@ -205,7 +246,15 @@ async function scan(target, imported = []) {
     item.searchPath = item.path.toLowerCase()
     item.searchTags = item.tags.toLowerCase()
   }
-  buildTree(data.dirs || [])
+  dirs = (data.dirs || []).filter(path => path !== root)
+  if (reveal) {
+    folder = reveal
+    const prefix = normalize(reveal) + '/'
+    expanded.add(root)
+    for (const path of dirs) if (prefix.startsWith(normalize(path) + '/')) expanded.add(path)
+  }
+  buildTree()
+  if (reveal) nodes.get(normalize(folder))?.button?.scrollIntoView({block: 'nearest'})
   $('all').querySelector('small').textContent = items.length
   updateFavorites()
   filter()
@@ -434,6 +483,7 @@ window.addEventListener('blur', closeMenu)
 window.addEventListener('resize', closeMenu)
 
 $('choose').onclick = choose
+$('new-folder').onclick = () => onCreate(folder)
 $('refresh').onclick = refresh
 $('paste').onclick = paste
 $('all').onclick = () => show(false)
@@ -456,11 +506,12 @@ $('cancel').onclick = () => editor.close()
 $('paths').onclick = () => copy(false)
 $('ai').onclick = () => copy(true)
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || event.isComposing) return
+  if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return
   const key = event.key.toLowerCase()
   const input = event.target.closest('input, textarea, [contenteditable]')
   let action
   if (key === 'f5') action = refresh
+  else if (event.ctrlKey && event.shiftKey && !event.altKey && key === 'n') action = () => onCreate(folder)
   else if (key === 'escape' && !menu.hidden) action = closeMenu
   else if (!input && key === 'delete' && selected.length) action = () => {
     closeMenu()
@@ -472,7 +523,7 @@ document.addEventListener('keydown', event => {
   }
   if (!action) return
   event.preventDefault()
-  if (!busy && !event.repeat && !document.querySelector('dialog[open]')) action()
+  if (!busy && !event.repeat) action()
 })
 
 run('初始化图库', async () => {
