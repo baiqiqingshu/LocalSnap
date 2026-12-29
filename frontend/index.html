@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<!--
+Required Notice: Copyright 2026 清晨方白晓 (Fang Baixiao in the morning)
+
+DawnUI is licensed under the PolyForm Noncommercial License 1.0.0, below. Any commercial use needs the
+author's permission first: contact 清晨方白晓 for a commercial license.
+
+
+
+# PolyForm Noncommercial License 1.0.0
+
+<https://polyformproject.org/licenses/noncommercial/1.0.0>
+
+## Acceptance
+
+In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+
+## Copyright License
+
+The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose.  However, you may only distribute the software according to [Distribution License](#distribution-license) and make changes or new works based on the software according to [Changes and New Works License](#changes-and-new-works-license).
+
+## Distribution License
+
+The licensor grants you an additional copyright license to distribute copies of the software.  Your license to distribute covers distributing the software with changes and new works permitted by [Changes and New Works License](#changes-and-new-works-license).
+
+## Notices
+
+You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms or the URL for them above, as well as copies of any plain-text lines beginning with `Required Notice:` that the licensor provided with the software.  For example:
+
+> Required Notice: Copyright Yoyodyne, Inc. (http://example.com)
+
+## Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
+
+## Patent License
+
+The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
+
+## Noncommercial Purposes
+
+Any noncommercial purpose is a permitted purpose.
+
+## Personal Uses
+
+Personal use for research, experiment, and testing for the benefit of public knowledge, personal study, private entertainment, hobby projects, amateur pursuits, or religious observance, without any anticipated commercial application, is use for a permitted purpose.
+
+## Noncommercial Organizations
+
+Use by any charitable organization, educational institution, public research organization, public safety or health organization, environmental protection organization, or government institution is use for a permitted purpose regardless of the source of funding or obligations resulting from the funding.
+
+## Fair Use
+
+You may have "fair use" rights for the software under the law. These terms do not limit them.
+
+## No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else.  These terms do not imply any other licenses.
+
+## Patent Defense
+
+If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
+
+## Violations
+
+The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice.  Otherwise, all your licenses end immediately.
+
+## No Liability
+
+***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.***
+
+## Definitions
+
+The **licensor** is the individual or entity offering these terms, and the **software** is the software the licensor makes available under these terms.
+
+**You** refers to the individual or entity agreeing to these terms.
+
+**Your company** is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization.  **Control** means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise.  Control can be direct or indirect.
+
+**Your licenses** are all the licenses granted to you for the software under these terms.
+
+**Use** means anything you do with the software requiring one of your licenses.
+
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LocalSnap</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./gallery.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<aside id="sidebar">
+  <div class="brand">
+    <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+      <rect x="4" y="8" width="27" height="28" rx="7" fill="#f9c49d" transform="rotate(-15 18 22)"/>
+      <g transform="rotate(7 23 17)">
+        <rect x="9" y="3" width="28" height="28" rx="7" fill="#ec603f"/>
+        <circle cx="18" cy="12" r="3" fill="white"/>
+        <path d="M13 25l6-7 4 3 5-7 6 9q0 4-5 4H17q-4 0-4-2" fill="white"/>
+      </g>
+    </svg>LocalSnap
+  </div>
+  <button id="choose" class="accent"><i data-icon="open"></i>打开目录</button>
+  <nav>
+    <button id="all" aria-pressed="true"><i data-icon="photo"></i>全部图片<small>0</small></button>
+    <button id="favorites" aria-pressed="false"><i data-icon="heart"></i>我的收藏<small>0</small></button>
+  </nav>
+  <div class="caption">文件夹<span>含子目录</span></div>
+  <div id="tree"><p>尚未打开目录</p></div>
+  <button id="paste" title="将剪贴板图片保存到当前目录"><i data-icon="paste"></i>粘贴图片<kbd>Ctrl V</kbd></button>
+</aside>
+<main id="workspace">
+  <header>
+    <h1 id="heading">全部图片</h1><span id="total">0 张</span>
+    <label class="search"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索文件名、目录或标签" autocomplete="off"></label>
+    <div class="modes">
+      <button id="grid" title="网格" aria-pressed="true"><i data-icon="grid"></i></button>
+      <button id="waterfall" title="瀑布流" aria-pressed="false"><i data-icon="waterfall"></i></button>
+    </div>
+    <button id="refresh" title="刷新目录和图片 (F5)"><i data-icon="refresh"></i></button>
+  </header>
+  <div id="stage">
+    <div id="gallery"></div>
+    <section id="empty" hidden>
+      <svg viewBox="0 0 320 206" aria-hidden="true" class="art">
+        <defs>
+          <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#f6aa87"/><stop offset=".66" stop-color="#ffdfb2"/></linearGradient>
+          <clipPath id="print"><rect x="87" y="44" width="149" height="110" rx="5"/></clipPath>
+        </defs>
+        <ellipse cx="160" cy="182" rx="108" ry="9" fill="#eae6dd"/>
+        <circle cx="159" cy="104" r="98" fill="#f3ece2"/>
+        <g transform="rotate(-15 130 104)">
+          <rect x="49" y="35" width="164" height="137" rx="10" fill="#fff" stroke="#e6dfd4"/>
+          <rect x="57" y="43" width="148" height="109" rx="5" fill="#a9c9ca"/>
+          <path d="M57 123l42-47 66 76H62q-5 0-5-5" fill="#66878e"/>
+        </g>
+        <g transform="rotate(17 188 108)">
+          <rect x="108" y="33" width="164" height="137" rx="10" fill="white" stroke="#e6dfd4"/>
+          <rect x="116" y="41" width="148" height="109" rx="5" fill="#e8bf99"/>
+          <path d="M264 97q-37-15-79 53h74q5 0 5-5" fill="#cf8662"/>
+        </g>
+        <g transform="rotate(-4 160 104)" style="filter:drop-shadow(0 6px 5px #42342a26)">
+          <rect x="78" y="35" width="167" height="142" rx="10" fill="white"/>
+          <g clip-path="url(#print)">
+            <rect x="87" y="44" width="149" height="110" fill="url(#sky)"/>
+            <circle cx="188" cy="78" r="19" fill="#fff5d4"/>
+            <path d="M85 126l50-54 22 29 14-9 46 40" fill="#be7861"/>
+            <path d="M118 90l17-18 13 17-12-6-5 7-3-4" fill="#ffebca"/>
+            <path d="M87 137l37-34 41 13 45-33 27 22v50H87" fill="#59757b"/>
+            <path d="M80 110q44 1 82 25l79-31v54H80" fill="#243d52"/>
+            <path d="M161 130q48 4 12 10t21 14h-57q-11-6 25-12t-1-12" fill="#ffe1b1"/>
+            <path d="M105 66l5 3 5-4m3-4 4 2 4-3" stroke="#714e47" stroke-linecap="round" fill="none"/>
+          </g>
+          <path d="M146 165h30" stroke="#e1ddd7" stroke-width="3" stroke-linecap="round"/>
+        </g>
+        <path d="M42 24q1 11 11 12-10 1-11 12-1-11-11-12 10-1 11-12M274 155q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9" fill="#ec603f"/>
+        <circle cx="269" cy="30" r="4" fill="#e6aa63"/>
+      </svg>
+      <h2></h2><p></p>
+      <button class="accent" id="start"><i data-icon="open"></i><span>打开目录</span></button>
+    </section>
+    <div id="notice" role="status" hidden></div>
+  </div>
+  <footer>
+    <span id="count">已选 0 张</span>
+    <button id="favorite" disabled><i data-icon="heart"></i><span>收藏</span></button>
+    <button id="tags" disabled><i data-icon="tag"></i>编辑标签</button>
+    <!-- DawnUI · Copy Done -->
+    <div class="cpy"><div class="cpy-tip">已复制到剪贴板</div>
+      <button class="cpy-btn" id="paths" title="复制路径 (Ctrl+Shift+C)" disabled>
+        <span class="ic"><span class="a"><i data-icon="copy"></i></span><span class="b"><i data-icon="check"></i></span></span>
+        <span class="tx"><span class="a">复制路径</span><span class="b">已复制</span></span>
+      </button>
+    </div>
+    <button id="request"><i data-icon="sliders"></i>AI 要求</button>
+    <div class="cpy"><div class="cpy-tip">已复制到剪贴板</div>
+      <button class="cpy-btn accent" id="ai" disabled>
+        <span class="ic"><span class="a"><i data-icon="spark"></i></span><span class="b"><i data-icon="check"></i></span></span>
+        <span class="tx"><span class="a">复制给 AI</span><span class="b">已复制</span></span>
+      </button>
+    </div>
+  </footer>
+</main>
+<dialog id="editor" aria-labelledby="edit-title">
+  <form>
+    <h2 id="edit-title"></h2>
+    <p id="hint"></p>
+    <input id="tag-input" aria-labelledby="edit-title">
+    <textarea id="prompt" rows="6" aria-labelledby="edit-title"></textarea>
+    <div><button type="button" id="cancel">取消</button><button class="accent">保存</button></div>
+    <output role="alert"></output>
+  </form>
+</dialog>
+</body>
+</html>

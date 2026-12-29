@@ -1,0 +1,199 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var (
+	clipUser32 = windows.NewLazySystemDLL("user32.dll")
+	clipKernel = windows.NewLazySystemDLL("kernel32.dll")
+	clipOpen   = clipUser32.NewProc("OpenClipboard")
+	clipClose  = clipUser32.NewProc("CloseClipboard")
+	clipFormat = clipUser32.NewProc("RegisterClipboardFormatW")
+	clipData   = clipUser32.NewProc("GetClipboardData")
+	clipSize   = clipKernel.NewProc("GlobalSize")
+	clipLock   = clipKernel.NewProc("GlobalLock")
+	clipUnlock = clipKernel.NewProc("GlobalUnlock")
+)
+
+func pasteImage(folder string) (string, error) {
+	if folder == "" {
+		return "", errors.New("请选择保存文件夹")
+	}
+	dir, err := filepath.Abs(folder)
+	if err != nil {
+		return "", fmt.Errorf("无法解析保存路径：%w", err)
+	}
+	img, err := readClipboardImage()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", fmt.Errorf("无法创建保存文件夹：%w", err)
+	}
+	base := time.Now().Format("截图_20060102_150405.000")
+	for i := 0; i < 1000; i++ {
+		name := base
+		if i > 0 {
+			name = fmt.Sprintf("%s_%d", base, i)
+		}
+		path := filepath.Join(dir, name+".png")
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("无法创建截图文件：%w", err)
+		}
+		err = png.Encode(f, img)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			os.Remove(path)
+			return "", fmt.Errorf("写入截图失败：%w", err)
+		}
+		return path, nil
+	}
+	return "", errors.New("同名截图过多，无法生成新文件名")
+}
+
+func readClipboardImage() (image.Image, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	for i := 0; ; i++ {
+		ok, _, err := clipOpen.Call(0)
+		if ok != 0 {
+			break
+		}
+		if i == 9 {
+			return nil, fmt.Errorf("无法打开剪贴板，请稍后重试：%w", err)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	defer clipClose.Call()
+
+	var formats []uintptr
+	for _, name := range []string{"PNG", "image/png"} {
+		p, _ := windows.UTF16PtrFromString(name)
+		id, _, _ := clipFormat.Call(uintptr(unsafe.Pointer(p)))
+		if id != 0 {
+			formats = append(formats, id)
+		}
+	}
+	const cfDIB, cfDIBV5 = 8, 17
+	last := errors.New("剪贴板中没有可粘贴的图片")
+	for _, id := range append(formats, cfDIB, cfDIBV5) {
+		h, _, _ := clipData.Call(id)
+		if h == 0 {
+			continue
+		}
+		img, err := decodeClipHandle(h, id != cfDIB && id != cfDIBV5)
+		if err == nil {
+			return img, nil
+		}
+		last = err
+	}
+	return nil, last
+}
+
+func validClipSize(w, h int64) bool {
+	return w > 0 && h > 0 && w <= 32768 && h <= 32768 && w*h <= 64<<20
+}
+
+func decodeClipHandle(h uintptr, isPNG bool) (image.Image, error) {
+	n, _, _ := clipSize.Call(h)
+	if n == 0 || n > 300<<20 {
+		return nil, errors.New("剪贴板图片数据为空或过大")
+	}
+	ptr, _, err := clipLock.Call(h)
+	if ptr == 0 {
+		return nil, fmt.Errorf("无法锁定剪贴板图片：%w", err)
+	}
+	defer clipUnlock.Call(h)
+	data := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), int(n))
+	if !isPNG {
+		return decodeClipDIB(data)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("PNG 文件头无效：%w", err)
+	}
+	if !validClipSize(int64(cfg.Width), int64(cfg.Height)) {
+		return nil, errors.New("PNG 图片尺寸超出限制")
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("PNG 图片解码失败：%w", err)
+	}
+	return img, nil
+}
+
+func decodeClipDIB(data []byte) (image.Image, error) {
+	if len(data) < 40 {
+		return nil, errors.New("剪贴板位图头不完整")
+	}
+	le := binary.LittleEndian
+	offset := int64(le.Uint32(data))
+	if offset < 40 || offset > int64(len(data)) {
+		return nil, errors.New("剪贴板位图头长度无效")
+	}
+	w := int64(int32(le.Uint32(data[4:])))
+	h := int64(int32(le.Uint32(data[8:])))
+	topDown := h < 0
+	if topDown {
+		h = -h
+	}
+	if !validClipSize(w, h) {
+		return nil, errors.New("剪贴板位图尺寸无效或过大")
+	}
+	bits := le.Uint16(data[14:])
+	compression := le.Uint32(data[16:])
+	if le.Uint16(data[12:]) != 1 || (bits != 24 && bits != 32) ||
+		(compression != 0 && compression != 3) {
+		return nil, errors.New("仅支持 24 位或 32 位未压缩截图")
+	}
+	// BI_BITFIELDS 的 RGB 掩码紧跟 40 字节头，或包含在扩展头中。
+	if compression == 3 {
+		if offset == 40 {
+			offset += 12
+		}
+		if offset < 52 || len(data) < 52 || le.Uint32(data[40:]) != 0xff0000 ||
+			le.Uint32(data[44:]) != 0xff00 || le.Uint32(data[48:]) != 0xff {
+			return nil, errors.New("不支持该位图的颜色掩码")
+		}
+	}
+	offset += int64(le.Uint32(data[32:])) * 4
+	step := int(bits / 8)
+	stride := (w*int64(step) + 3) &^ 3
+	if offset+stride*h > int64(len(data)) {
+		return nil, errors.New("剪贴板位图像素数据不完整")
+	}
+	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
+	for y := 0; y < int(h); y++ {
+		row := y
+		if !topDown {
+			row = int(h) - 1 - y
+		}
+		src := data[offset+int64(row)*stride:]
+		dst := img.Pix[y*img.Stride:]
+		for x := 0; x < int(w); x++ {
+			s, d := x*step, x*4
+			// 截图的 BGRX 保留字节常为零，不能当作透明度。
+			dst[d], dst[d+1], dst[d+2], dst[d+3] = src[s+2], src[s+1], src[s], 255
+		}
+	}
+	return img, nil
+}

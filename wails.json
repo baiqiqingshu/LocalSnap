@@ -1,0 +1,12 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "LocalSnap",
+  "outputfilename": "LocalSnap",
+  "info": {
+    "productName": "LocalSnap",
+    "productVersion": "0.2.0"
+  },
+  "frontend:dir": "frontend",
+  "frontend:install": "",
+  "frontend:build": ""
+}
