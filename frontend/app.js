@@ -384,6 +384,7 @@ $('delete').onclick = askDelete
 
 const menu = document.createElement('div')
 menu.id = 'image-actions'
+menu.tabIndex = -1
 menu.hidden = true
 document.body.append(menu)
 function closeMenu() {
@@ -411,7 +412,7 @@ function openMenu(event) {
   menu.hidden = false
   menu.style.left = `${Math.max(6, Math.min(event.clientX, innerWidth - menu.offsetWidth - 6))}px`
   menu.style.top = `${Math.max(6, Math.min(event.clientY, innerHeight - menu.offsetHeight - 6))}px`
-  menu.firstElementChild.focus({preventScroll: true})
+  menu.focus({preventScroll: true})
 }
 document.addEventListener('pointerdown', event => {
   if (!menu.contains(event.target)) closeMenu()

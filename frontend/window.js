@@ -5,6 +5,12 @@ document.getElementById('minimise').onclick = () => window.runtime.WindowMinimis
 maximise.onclick = () => window.runtime.WindowToggleMaximise()
 document.getElementById('quit').onclick = () => window.runtime.Quit()
 
+document.addEventListener('dblclick', ({ target }) => {
+  if (!target.closest('#workspace > header, .brand')) return
+  if (getComputedStyle(target).getPropertyValue('--wails-draggable').trim() !== 'drag') return
+  maximise.click()
+})
+
 async function syncMaximise() {
   if (!window.runtime?.WindowIsMaximised) return
   const expanded = await window.runtime.WindowIsMaximised()

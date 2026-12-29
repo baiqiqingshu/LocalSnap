@@ -38,9 +38,13 @@
   padding: 0 14px;
   height: 36px;
 }
-#image-actions button:hover, #recycle-dialog button:hover { background: #343945 }
+#image-actions:focus, #image-actions button:focus { outline: none }
+#image-actions button:hover,
+#image-actions:not(:has(button:hover)) button:focus-visible,
+#recycle-dialog button:hover { background: #343945 }
 #image-actions .recycle { color: #ff7959; margin-top: 5px }
-#image-actions .recycle:hover { background: #ff79591a }
+#image-actions .recycle:hover,
+#image-actions:not(:has(button:hover)) .recycle:focus-visible { background: #ff79591a }
 #recycle-dialog { width: min(480px, 92vw); padding: 24px }
 #recycle-dialog::backdrop { background: #08090cb3 }
 #recycle-dialog h2 { margin: 0; font-size: 19px }
