@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,11 +26,22 @@ import (
 )
 
 const (
-	thumbEdge     = 384
+	thumbVersion  = "v3-"
 	previewEdge   = 4096
 	thumbBudget   = 512 << 20
 	thumbMaxFiles = 12000
 )
+
+func thumbnailEdge(value string) int {
+	switch value {
+	case "768":
+		return 768
+	case "1024":
+		return 1024
+	default:
+		return 512
+	}
+}
 
 var mediaTypes = map[string]string{
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
@@ -78,6 +90,14 @@ func (a *App) serveMedia(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	edge, key := previewEdge, r.URL.Path
+	if route == "thumb" {
+		edge = thumbnailEdge(r.URL.Query().Get("edge"))
+		key = thumbVersion + strconv.Itoa(edge) + "-" + id
+		h.Set("ETag", `"`+key+`"`)
+	} else {
+		h.Set("ETag", `"v2-`+key+`"`)
+	}
 	// SVG and ICO are rendered by the browser, never parsed by a Go decoder.
 	if (route == "preview" && typ != "image/tiff") || typ == "image/svg+xml" || typ == "image/x-icon" {
 		if !serveMediaFile(w, r, path, typ) {
@@ -85,18 +105,16 @@ func (a *App) serveMedia(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	edge := thumbEdge
 	cache := ""
-	if route == "preview" {
-		// WebView2 needs TIFF converted to PNG. Never use the thumbnail cache.
-		edge = previewEdge
-	} else if dir := thumbDirectory(); dir != "" {
-		cache = filepath.Join(dir, "v1-"+id+".png")
-		if serveMediaFile(w, r, cache, "image/png") {
-			return
+	if route == "thumb" {
+		if dir := thumbDirectory(); dir != "" {
+			cache = filepath.Join(dir, key+".png")
+			if serveMediaFile(w, r, cache, "image/png") {
+				return
+			}
 		}
 	}
-	data, err := loadMediaPNG(r.Context(), r.URL.Path, path, cache, edge)
+	data, err := loadMediaPNG(r.Context(), key, path, cache, edge)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			http.NotFound(w, r)
@@ -125,7 +143,6 @@ func serveMediaFile(w http.ResponseWriter, r *http.Request, path, typ string) bo
 func serveMediaContent(w http.ResponseWriter, r *http.Request, typ string, src io.ReadSeeker) {
 	w.Header().Set("Content-Type", typ)
 	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
-	w.Header().Set("ETag", `"v2-`+r.URL.Path+`"`)
 	http.ServeContent(w, r, "", time.Time{}, src)
 }
 
@@ -217,7 +234,17 @@ func decodeMediaPNG(path string, maxEdge int) ([]byte, error) {
 	w, h = b.Dx(), b.Dy()
 	if edge := max(w, h); edge > maxEdge {
 		dst := image.NewRGBA(image.Rect(0, 0, max(1, w*maxEdge/edge), max(1, h*maxEdge/edge)))
-		draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, b, draw.Src, nil)
+		if maxEdge == previewEdge {
+			draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, b, draw.Src, nil)
+		} else {
+			// Bound the cubic filter's work and scratch space on large sources.
+			if limit := 2 * maxEdge; edge > limit {
+				mid := image.NewRGBA(image.Rect(0, 0, max(1, w*limit/edge), max(1, h*limit/edge)))
+				draw.ApproxBiLinear.Scale(mid, mid.Bounds(), src, b, draw.Src, nil)
+				src = mid
+			}
+			draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Src, nil)
+		}
 		src = dst
 	}
 	var buf bytes.Buffer
@@ -268,8 +295,20 @@ func scheduleThumbTrim(dir string) {
 		var files []os.FileInfo
 		var total int64
 		for _, entry := range entries {
-			id, ok := strings.CutPrefix(entry.Name(), "v1-")
-			if !ok || !strings.HasSuffix(id, ".png") || !validMediaID(strings.TrimSuffix(id, ".png")) {
+			name, ok := strings.CutSuffix(entry.Name(), ".png")
+			if !ok {
+				continue
+			}
+			id, legacy := strings.CutPrefix(name, "v1-")
+			if !legacy {
+				rest, current := strings.CutPrefix(name, thumbVersion)
+				size, suffix, found := strings.Cut(rest, "-")
+				if !current || !found || size != strconv.Itoa(thumbnailEdge(size)) {
+					continue
+				}
+				id = suffix
+			}
+			if !validMediaID(id) {
 				continue
 			}
 			if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {

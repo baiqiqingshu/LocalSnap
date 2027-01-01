@@ -90,6 +90,7 @@
   border-radius: 50%;
   box-shadow: 0 1px 5px #0009;
 }
+.ls-gallery:not(.lg-checkboxes) .lg-check { display: none; }
 .ls-gallery .lg-check {
   left: 9px;
   width: 28px;

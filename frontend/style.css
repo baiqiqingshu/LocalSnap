@@ -113,6 +113,15 @@ kbd { border: 1px solid #ffffff26; padding: 1px 5px; border-radius: 5px }
 #notice.error { background: #a3382b }
 #workspace > footer { height: 70px; padding: 0 var(--pad); background: #191c22; border-top: 1px solid var(--line); gap: 6px }
 #workspace > footer button { gap: 7px; padding: 0 10px }
+.gallery-controls {
+  display: flex; align-items: center; gap: 9px; margin-right: auto;
+  font-size: 13px; color: var(--muted); white-space: nowrap;
+}
+#checkboxes { background: var(--card); border: 1px solid var(--line); font-size: 13px }
+#checkboxes:hover { background: var(--hover) }
+#checkboxes[aria-pressed=true] { color: var(--accent); border-color: currentColor }
+#gallery-size { width: clamp(96px, 11cqw, 170px); margin: 0; accent-color: var(--accent); cursor: pointer }
+#gallery-pixels { width: 44px; font-variant-numeric: tabular-nums }
 #request { margin-left: 8px; background: var(--card); border: 1px solid var(--line) }
 #request:hover { background: var(--hover) }
 #delete:hover:enabled { color: #ff908a; background: #ff64551c }
@@ -175,4 +184,10 @@ kbd { border: 1px solid #ffffff26; padding: 1px 5px; border-radius: 5px }
   #workspace > footer { height: 64px }
   .art { margin-bottom: 8px }
   #empty p { margin: 6px 0 16px }
+}
+@container (max-width: 1160px) {
+  #workspace > footer { height: auto; flex-wrap: wrap; justify-content: flex-end; padding-block: 8px }
+  .gallery-controls { flex-basis: 100%; min-width: 0; flex-wrap: wrap }
+  #workspace > footer #checkboxes { height: 30px }
+  #gallery-size { width: 24cqw; min-width: 80px }
 }

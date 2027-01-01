@@ -125,12 +125,23 @@ func (a *App) Copy(text string) error {
 	return copyClipboardText(text)
 }
 
-func (a *App) Paste(folder string) (string, error) {
+func (a *App) Paste(folder string) (ImportResult, error) {
+	out := ImportResult{Paths: []string{}, Errors: []string{}}
 	dir, err := directory(folder)
 	if err != nil {
-		return "", err
+		return out, err
 	}
-	a.clipboardMu.Lock()
-	defer a.clipboardMu.Unlock()
-	return pasteImage(dir)
+	paths, img, err := a.readClipboard()
+	if err != nil {
+		return out, err
+	}
+	if len(paths) > 0 {
+		return a.Import(dir, paths)
+	}
+	path, err := saveClipboardImage(dir, img)
+	if err != nil {
+		return out, err
+	}
+	out.Paths = append(out.Paths, path)
+	return out, nil
 }

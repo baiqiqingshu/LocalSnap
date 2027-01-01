@@ -23,6 +23,7 @@ export class Gallery {
     this.anchor = this.cursor = -1
     this.nodes = new Map()
     this.ratios = new Map()
+    this.size = 180
     const root = this.root = document.createElement('div')
     root.className = 'ls-gallery'
     root.innerHTML = `
@@ -42,6 +43,12 @@ export class Gallery {
     this.observer = new ResizeObserver(() => this.schedule())
     this.observer.observe(this.scroll)
     this.observer.observe(this.viewer)
+    const watchDpr = () => {
+      matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+        .addEventListener('change', watchDpr, {once: true})
+      this.schedule()
+    }
+    watchDpr()
     this.schedule(true)
   }
 
@@ -71,6 +78,7 @@ export class Gallery {
       if (path === preview) current = i
     })
     this.nodes.clear()
+    this.scrollAnchor = null
     this.stage.replaceChildren()
     this.empty.hidden = !!items.length
     this.pending = null
@@ -83,6 +91,23 @@ export class Gallery {
   setWaterfall(enabled) {
     this.waterfall = !!enabled
     this.schedule(true)
+  }
+
+  setSize(px) {
+    const size = clamp(Math.round(px), 120, 480)
+    if (!Number.isFinite(size) || size === this.size) return
+    this.size = size
+    clearTimeout(this.sizeTimer)
+    this.sizeTimer = setTimeout(() => {
+      this.sizeTimer = null
+      this.schedule()
+    }, 120)
+    // Cards fill their lanes, so only a column-count change needs a reflow.
+    if (this.columns(this.width) !== this.count) this.schedule(true)
+  }
+
+  columns(width) {
+    return Math.max(1, Math.floor((width - GAP) / (this.size + GAP)))
   }
 
   select(paths) {
@@ -112,7 +137,7 @@ export class Gallery {
   layout(width) {
     this.width = width
     this.dirty = false
-    const count = this.count = Math.max(1, Math.floor((width - GAP) / 196))
+    const count = this.count = this.columns(width)
     const w = this.w = Math.max(1, (width - GAP) / count - GAP)
     this.step = Math.round(w * .8) + CAPTION + GAP
     const n = this.items.length
@@ -164,10 +189,30 @@ export class Gallery {
     }
   }
 
+  thumbEdge(i, h, dpr) {
+    const height = h - CAPTION
+    const ratio = this.ratios.get(this.items[i].id)
+    // Cover scales the entire image before clipping it to the card (ratio = height / width).
+    const longest = ratio ? Math.max(this.w, height, this.w * ratio, height / ratio)
+                          : Math.max(this.w, height)
+    const pixels = longest * dpr
+    return pixels <= 512 ? 512 : pixels <= 768 ? 768 : 1024
+  }
+
   render() {
     const {clientWidth: width, clientHeight: height} = this.scroll
     if (!width || !height) return
-    if (this.dirty || width !== this.width) this.layout(width)
+    // Keep the same card anchored across successive size changes and late ratio updates.
+    if (this.scrollAnchor?.y !== this.scroll.scrollTop || this.pending != null) this.scrollAnchor = null
+    if (this.dirty || width !== this.width) {
+      this.layout(width)
+      const anchor = this.scrollAnchor
+      if (anchor) {
+        const {top, h} = this.rect(anchor.i)
+        this.scroll.scrollTop = top - (anchor.offset < 0 ? anchor.offset * h / anchor.h : anchor.offset)
+        anchor.y = this.scroll.scrollTop
+      }
+    }
     if (this.pending != null) {
       const {top, h} = this.rect(this.pending)
       const y = this.scroll.scrollTop
@@ -175,14 +220,30 @@ export class Gallery {
       this.pending = null
     }
     const y = this.scroll.scrollTop
+    const dpr = window.devicePixelRatio || 1
     const keep = new Set()
+    let nearest
     this.visit(y - 400, y + height + 400, i => {
       const {left, top, h} = this.rect(i)
       if (top + h < y - 400) return
+      if (!this.scrollAnchor && y > 0 && top + h > y && top < y + height &&
+          (!nearest || Math.abs(top - y) < Math.abs(nearest.offset))) {
+        nearest = {i, y, h, offset: top - y}
+      }
       keep.add(i)
       const node = this.nodes.get(i) || this.createCard(i)
       node.style.cssText = `width:${this.w}px;height:${h}px;transform:translate(${left}px,${top}px)`
+      const edge = this.thumbEdge(i, h, dpr)
+      // Load new cards immediately, but defer upgrades during a drag and never downgrade.
+      if (!node.thumbEdge || (!this.sizeTimer && edge > node.thumbEdge)) {
+        const img = node.querySelector('img')
+        if (img) {
+          node.thumbEdge = edge
+          img.src = `/thumb/${encodeURIComponent(this.items[i].id)}?edge=${edge}`
+        }
+      }
     })
+    if (nearest) this.scrollAnchor = nearest
     for (const [i, node] of this.nodes) {
       // Keep the native drag source mounted until dragend, even when scrolled away.
       if (!keep.has(i) && node !== this.dragSource) {
@@ -212,15 +273,16 @@ export class Gallery {
       if (this.nodes.get(i) !== node || !img.naturalWidth) return
       img.classList.add('lg-loaded')
       const ratio = img.naturalHeight / img.naturalWidth
-      if (this.ratios.get(item.id) !== ratio) {
+      // Different thumbnail tiers can round the same aspect ratio differently.
+      if (!this.ratios.has(item.id)) {
         this.ratios.set(item.id, ratio)
         if (this.waterfall) this.schedule(true)
+        else if (this.thumbEdge(i, this.step - GAP, window.devicePixelRatio || 1) > node.thumbEdge) this.schedule()
       }
     }
     img.onerror = () => { img.replaceWith('无法加载') }
     this.nodes.set(i, node)
     this.stage.append(node)
-    img.src = `/thumb/${encodeURIComponent(item.id)}`
     return node
   }
 
@@ -250,6 +312,10 @@ export class Gallery {
       else next.add(i)
     }
     this.commit(next)
+  }
+
+  setCheckboxes(enabled) {
+    this.root.classList.toggle('lg-checkboxes', enabled)
   }
 
   setupSelection(onContext) {
@@ -302,7 +368,7 @@ export class Gallery {
       const ctrl = e.ctrlKey || e.metaKey
       if (card) {
         const i = Number(card.dataset.index)
-        const additive = ctrl || !!e.target.closest('.lg-check')
+        const additive = ctrl || !!e.target.closest('.lg-checkboxes .lg-check')
         if (!additive && !e.shiftKey && this.selected.has(i)) collapse = card
         else this.choose(i, additive, e.shiftKey)
         return

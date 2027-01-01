@@ -19,6 +19,7 @@ const icons = {
   tag: 'M3 3h9l10 10-9 9L3 12ZM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
   copy: 'M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2ZM16 8V5q0-2-2-2H5q-2 0-2 2v9q0 2 2 2h3',
   check: 'M5 12.5l4.5 4.5L19 7.5',
+  checkbox: 'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM7 12l3 3 7-7',
   sliders: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z',
   spark: 'M10 4q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM19 2v6m-3-3h6',
 }
@@ -277,13 +278,25 @@ function choose() {
 function refresh() {
   return root ? run('刷新', () => scan(root)) : choose()
 }
-function paste() {
-  run('粘贴图片或刷新目录', async () => {
+function importImages(action, load) {
+  return run(`${action}图片或刷新目录`, async () => {
     const target = folder || await api.Choose()
     if (!target) return
-    const path = await api.Paste(target)
-    await scan(root || target, [path])
+    if (!root) await scan(target)
+    notify(`正在${action}图片…`)
+    const result = await load(folder)
+    const imported = result.paths || [], errors = result.errors || []
+    await scan(root || target, imported)
+    const summary = `已${action} ${imported.length} 张图片`
+    if (errors.length) notify(`${summary}，${errors.length} 项失败：${errors[0]}`, true)
+    else {
+      notify(summary)
+      noticeTimer = setTimeout(() => notify(''), 2500)
+    }
   })
+}
+function paste() {
+  return importImages('粘贴', target => api.Paste(target))
 }
 
 const dropHint = document.createElement('div')
@@ -309,21 +322,7 @@ for (const type of ['drop', 'dragend', 'blur']) window.addEventListener(type, hi
 window.runtime.OnFileDrop((_x, _y, files) => {
   hideDrop()
   if (!files?.length || busy || document.querySelector('dialog[open]')) return
-  run('导入图片或刷新目录', async () => {
-    const target = folder || await api.Choose()
-    if (!target) return
-    if (!root) await scan(target)
-    notify('正在导入图片…')
-    const result = await api.Import(folder, files)
-    const imported = result.paths || [], errors = result.errors || []
-    await scan(root || target, imported)
-    const summary = `已导入 ${imported.length} 张图片`
-    if (errors.length) notify(`${summary}，${errors.length} 项失败：${errors[0]}`, true)
-    else {
-      notify(summary)
-      noticeTimer = setTimeout(() => notify(''), 2500)
-    }
-  })
+  importImages('导入', target => api.Import(target, files))
 }, false)
 
 function setMode(value) {
@@ -557,6 +556,36 @@ $('search').oninput = $('search').oncompositionend = event => {
 $('search').onblur = () => {
   if (searchTimer) filter()
 }
+const checkboxes = $('checkboxes')
+checkboxes.onclick = () => {
+  const enabled = checkboxes.getAttribute('aria-pressed') !== 'true'
+  pressed(checkboxes, enabled)
+  gallery.setCheckboxes(enabled)
+}
+
+const sizeSlider = $('gallery-size')
+const sizeKey = 'localsnap.gallerySize'
+try {
+  const saved = Number(localStorage.getItem(sizeKey))
+  if (Number.isInteger(saved) && saved >= +sizeSlider.min && saved <= +sizeSlider.max) sizeSlider.value = saved
+} catch {
+  // Storage may be unavailable in the webview.
+}
+function applyGallerySize() {
+  const px = sizeSlider.valueAsNumber
+  $('gallery-pixels').value = `${px}px`
+  gallery.setSize(px)
+}
+applyGallerySize()
+sizeSlider.oninput = applyGallerySize
+sizeSlider.onchange = () => {
+  try {
+    localStorage.setItem(sizeKey, sizeSlider.value)
+  } catch {
+    // Keep the in-memory preference for this session.
+  }
+}
+
 $('grid').onclick = () => changeMode(false)
 $('waterfall').onclick = () => changeMode(true)
 $('tags').onclick = () => edit(false)
@@ -567,7 +596,7 @@ $('ai').onclick = () => copy(true)
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return
   const key = event.key.toLowerCase()
-  const input = event.target.closest('input, textarea, [contenteditable]')
+  const input = event.target.closest('input:not([type=range]), textarea, [contenteditable]')
   let action
   if (key === 'f5') action = refresh
   else if (event.ctrlKey && event.shiftKey && !event.altKey && key === 'n') action = () => onCreate(folder)

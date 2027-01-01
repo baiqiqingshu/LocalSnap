@@ -184,7 +184,13 @@ The **licensor** is the individual or entity offering these terms, and the **sof
     <div id="notice" role="status" hidden></div>
   </div>
   <footer>
-    <span id="count">已选 0 张</span>
+    <div class="gallery-controls">
+      <button id="checkboxes" aria-pressed="false" aria-controls="gallery" title="显示或隐藏图片勾选框"><i data-icon="checkbox"></i>勾选框</button>
+      <span id="count">已选 0 张</span>
+      <label for="gallery-size">图库大小</label>
+      <input id="gallery-size" type="range" min="120" max="480" value="180">
+      <output for="gallery-size" id="gallery-pixels"></output>
+    </div>
     <button id="favorite" disabled><i data-icon="heart"></i><span>收藏</span></button>
     <button id="tags" title="编辑标签" disabled><i data-icon="tag"></i><span>编辑标签</span></button>
     <button id="delete" title="移到回收站 (Delete)" aria-label="移到回收站" disabled>

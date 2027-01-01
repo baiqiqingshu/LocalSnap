@@ -27,23 +27,10 @@ var (
 	clipSize       = clipKernel.NewProc("GlobalSize")
 	clipLock       = clipKernel.NewProc("GlobalLock")
 	clipUnlock     = clipKernel.NewProc("GlobalUnlock")
+	clipQueryFile  = windows.NewLazySystemDLL("shell32.dll").NewProc("DragQueryFileW")
 )
 
-func pasteImage(folder string) (string, error) {
-	if folder == "" {
-		return "", errors.New("请选择保存文件夹")
-	}
-	dir, err := filepath.Abs(folder)
-	if err != nil {
-		return "", fmt.Errorf("无法解析保存路径：%w", err)
-	}
-	img, err := readClipboardImage()
-	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return "", fmt.Errorf("无法创建保存文件夹：%w", err)
-	}
+func saveClipboardImage(dir string, img image.Image) (string, error) {
 	base := time.Now().Format("截图_20060102_150405.000")
 	for i := 0; i < 1000; i++ {
 		name := base
@@ -124,14 +111,49 @@ func clipboardProcessName(pid uint32) string {
 	return filepath.Base(windows.UTF16ToString(buf[:size]))
 }
 
-func readClipboardImage() (image.Image, error) {
+// 仅在读取期间持锁；调用 Import 获取 scanMu 前必须关闭剪贴板并释放 clipboardMu。
+func (a *App) readClipboard() ([]string, image.Image, error) {
+	a.clipboardMu.Lock()
+	defer a.clipboardMu.Unlock()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := openClipboardWithRetry(0); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer clipClose.Call()
 
+	const cfHDROP = 15
+	if h, _, _ := clipData.Call(cfHDROP); h != 0 {
+		paths, err := clipboardPaths(h)
+		return paths, nil, err
+	}
+	img, err := readClipboardImage()
+	return nil, img, err
+}
+
+func clipboardPaths(h uintptr) ([]string, error) {
+	size, _, _ := clipSize.Call(h)
+	if size < 20 || size > 4<<20 {
+		return nil, errors.New("剪贴板文件列表大小无效")
+	}
+	count, _, _ := clipQueryFile.Call(h, 0xffffffff, 0, 0)
+	if count == 0 || count > 4096 {
+		return nil, errors.New("剪贴板文件列表为空或超过 4096 项")
+	}
+	paths := make([]string, 0, count)
+	// 预留额外字符，避免将截断的路径交给 Import。
+	buf := make([]uint16, 32769)
+	for i := uintptr(0); i < count; i++ {
+		n, _, _ := clipQueryFile.Call(h, i, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		if n == 0 || n >= 32768 {
+			return nil, fmt.Errorf("剪贴板中第 %d 个文件路径无效或过长", i+1)
+		}
+		paths = append(paths, windows.UTF16ToString(buf[:n]))
+	}
+	return paths, nil
+}
+
+func readClipboardImage() (image.Image, error) {
 	var formats []uintptr
 	for _, name := range []string{"PNG", "image/png"} {
 		p, _ := windows.UTF16PtrFromString(name)
@@ -141,7 +163,7 @@ func readClipboardImage() (image.Image, error) {
 		}
 	}
 	const cfDIB, cfDIBV5 = 8, 17
-	last := errors.New("剪贴板中没有可粘贴的图片")
+	last := errors.New("剪贴板中没有可粘贴的文件或图片")
 	for _, id := range append(formats, cfDIB, cfDIBV5) {
 		h, _, _ := clipData.Call(id)
 		if h == 0 {
