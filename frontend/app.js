@@ -37,6 +37,9 @@ let items = [], visible = [], selected = [], favorites = false, waterfall = fals
 let dirs = [], expanded = new Set(), nodes = new Map()
 let busy = false, noticeTimer, copyTimer, searchTimer
 const editor = $('editor')
+editor.oncancel = event => {
+  if (busy) event.preventDefault()
+}
 $('gallery').hidden = true
 const gallery = new Gallery($('gallery'), selection => {
   selected = selection
@@ -110,32 +113,64 @@ function buildTree() {
 }
 
 function onCreate(parent) {
-  if (busy || document.querySelector('dialog[open]')) return
   if (!parent) return notify('请先打开目录', true)
+  editName({parent})
+}
+
+function rename(source) {
+  if (source) {
+    if (source !== root) editName({source})
+  } else if (selected.length === 1) editName({image: selected[0]})
+}
+
+function editName({parent, source, image}) {
+  if (busy || document.querySelector('dialog[open]')) return
   closeMenu()
+  const title = parent ? '新建文件夹' : image ? '重命名图片' : '重命名目录'
+  const original = parent ? '' : nameOf(image ? image.path : source)
+  const dot = image ? original.lastIndexOf('.') : -1
+  const suffix = dot < 0 ? '' : original.slice(dot)
+  const focusTarget = path => {
+    const target = image ? gallery.scroll : nodes.get(normalize(path))?.button
+    target?.focus({preventScroll: true})
+  }
+  // Give the native dialog a visible focus target to restore on cancel.
+  if (!parent) focusTarget(source)
   const field = $('tag-input')
   $('prompt').hidden = true
   field.hidden = false
-  field.value = ''
-  $('edit-title').textContent = '新建文件夹'
-  $('hint').textContent = `创建位置：${parent}`
+  field.value = dot < 0 ? original : original.slice(0, dot)
+  $('edit-title').textContent = title
+  $('hint').textContent = parent ? `创建位置：${parent}` : image
+    ? `仅修改文件主名，保留原后缀 ${suffix}。` : `原目录：${source}`
   const output = editor.querySelector('output')
   output.textContent = ''
-  editor.querySelector('form').onsubmit = event => {
+  editor.querySelector('form').onsubmit = async event => {
     event.preventDefault()
+    if (busy) return
     const name = field.value.trim()
     if (!name) {
-      output.textContent = '请输入文件夹名称'
+      output.textContent = image ? '请输入图片主名' : '请输入文件夹名称'
       return field.focus()
     }
-    run('新建文件夹', async () => {
-      const path = await api.CreateFolder(parent, name)
+    output.textContent = ''
+    await run(title, async () => {
+      const path = parent ? await api.CreateFolder(parent, name)
+        : image ? await api.RenameImage(image.id, name) : await api.RenameFolder(source, name)
       editor.close()
-      await scan(root, [], path)
+      try {
+        if (image) await scan(root, [path])
+        else await scan(root, [], path, source)
+      } catch (err) {
+        notify(`${title}成功；刷新失败，请按 F5 刷新：${err?.message || err}`, true)
+      }
     })
+    if (editor.open) field.focus()
+    else if (!parent) focusTarget(folder)
   }
   editor.showModal()
   field.focus()
+  field.select()
 }
 
 function move(label, operation, imageTarget) {
@@ -230,7 +265,7 @@ function show(marked) {
   filter()
 }
 
-async function scan(target, imported = [], reveal = '') {
+async function scan(target, imported = [], reveal = '', renamedFrom = '') {
   notify('正在扫描目录…')
   const data = await api.Scan(target)
   if (data.root !== root || imported.length || reveal) {
@@ -252,9 +287,19 @@ async function scan(target, imported = [], reveal = '') {
   dirs = (data.dirs || []).filter(path => path !== root)
   if (reveal) {
     folder = reveal
-    const prefix = normalize(reveal) + '/'
+    const key = normalize(reveal)
+    if (renamedFrom) {
+      const oldKey = normalize(renamedFrom)
+      expanded = new Set([...expanded].map(path => {
+        const previous = normalize(path)
+        return previous === oldKey || previous.startsWith(oldKey + '/')
+          ? reveal + path.slice(renamedFrom.length) : path
+      }))
+    }
     expanded.add(root)
-    for (const path of dirs) if (prefix.startsWith(normalize(path) + '/')) expanded.add(path)
+    for (const path of dirs) {
+      if (key.startsWith(normalize(path) + '/') || (!renamedFrom && path === reveal)) expanded.add(path)
+    }
   }
   buildTree()
   if (reveal) nodes.get(normalize(folder))?.button?.scrollIntoView({block: 'nearest'})
@@ -499,7 +544,9 @@ function openFolderMenu(event, path) {
   event.preventDefault()
   if (busy || document.querySelector('dialog[open]')) return
   const actions = [['create', '新建子目录', () => onCreate(path)]]
-  if (path !== root) actions.push(['delete', '删除目录', () => askDeleteFolder(path)])
+  if (path !== root) actions.push(
+    ['rename', '重命名 (F2)', () => rename(path)],
+    ['delete', '删除目录', () => askDeleteFolder(path)])
   showMenu(event, actions, path)
 }
 function openMenu(event) {
@@ -509,7 +556,9 @@ function openMenu(event) {
   showMenu(event, [
     ['paths', '复制路径'], ['ai', '复制给 AI'],
     ['favorite', batch + (allMarked() ? '取消收藏' : '收藏')],
-    ['tags', '编辑标签'], ['delete', `${batch}删除（${selected.length} 张）`]
+    ['tags', '编辑标签'],
+    ...(batch ? [] : [['rename', '重命名 (F2)', () => rename()]]),
+    ['delete', `${batch}删除（${selected.length} 张）`]
   ])
 }
 function showMenu(event, actions, path = '') {
@@ -601,10 +650,14 @@ document.addEventListener('keydown', event => {
   if (key === 'f5') action = refresh
   else if (event.ctrlKey && event.shiftKey && !event.altKey && key === 'n') action = () => onCreate(folder)
   else if (key === 'escape' && !menu.hidden) action = closeMenu
-  else if (!input && key === 'delete') {
+  else if (!input && (key === 'delete' || key === 'f2')) {
     const row = event.target.closest('#tree .branch')
     const path = menuFolder || nodes.get(row?.dataset.key)?.path
-    if (row || path) action = () => {
+    if (key === 'f2') {
+      if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return
+      action = () => rename(path)
+    }
+    else if (row || path) action = () => {
       closeMenu()
       askDeleteFolder(path)
     }

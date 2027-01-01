@@ -185,7 +185,10 @@ func (a *App) applyMoves(plan []moveEntry) error {
 		names[key] = true
 		changes[m.from] = m.to
 		if _, err := os.Lstat(m.to); err == nil {
-			return fmt.Errorf("目标已存在：%s", m.to)
+			// 仅改大小写时，目标仍指向源项，由 MoveFile 直接重命名。
+			if !strings.EqualFold(m.from, m.to) || m.verify(m.to) != nil {
+				return fmt.Errorf("目标已存在：%s", m.to)
+			}
 		} else if !os.IsNotExist(err) {
 			return fmt.Errorf("检查目标失败：%w", err)
 		}
@@ -205,6 +208,21 @@ func (a *App) applyMoves(plan []moveEntry) error {
 }
 
 func (a *App) MoveImages(ids []string, target string) ([]string, error) {
+	return a.moveImages(ids, target, "")
+}
+
+func (a *App) RenameImage(id, stem string) (string, error) {
+	if strings.TrimSpace(stem) == "" || !validMoveName(stem) {
+		return "", errors.New("无效的图片名称")
+	}
+	paths, err := a.moveImages([]string{id}, "", stem)
+	if err != nil {
+		return "", err
+	}
+	return paths[0], nil
+}
+
+func (a *App) moveImages(ids []string, target, stem string) ([]string, error) {
 	a.scanMu.Lock()
 	defer a.scanMu.Unlock()
 	if len(ids) == 0 {
@@ -212,8 +230,10 @@ func (a *App) MoveImages(ids []string, target string) ([]string, error) {
 	}
 	dirs := moveDirs{}
 	defer dirs.close()
-	if err := dirs.pin(a, target); err != nil {
-		return nil, err
+	if stem == "" {
+		if err := dirs.pin(a, target); err != nil {
+			return nil, err
+		}
 	}
 	var plan []moveEntry
 	seen := make(map[string]bool)
@@ -235,6 +255,13 @@ func (a *App) MoveImages(ids []string, target string) ([]string, error) {
 		if !info.Mode().IsRegular() || current.id() != id {
 			return nil, fmt.Errorf("图片已变化，请重新扫描：%s", path)
 		}
+		if stem != "" {
+			target = filepath.Dir(path)
+			name = stem + filepath.Ext(name)
+			if !validMoveName(name) {
+				return nil, errors.New("无效的图片名称")
+			}
+		}
 		dest := filepath.Join(target, name)
 		paths = append(paths, dest)
 		if path != dest && !seen[path] {
@@ -249,6 +276,17 @@ func (a *App) MoveImages(ids []string, target string) ([]string, error) {
 }
 
 func (a *App) MoveFolder(source, target string) (string, error) {
+	return a.moveFolder(source, target, filepath.Base(source))
+}
+
+func (a *App) RenameFolder(source, name string) (string, error) {
+	if strings.TrimSpace(name) == "" || !validMoveName(name) {
+		return "", errors.New("无效的文件夹名称")
+	}
+	return a.moveFolder(source, filepath.Dir(source), name)
+}
+
+func (a *App) moveFolder(source, target, name string) (string, error) {
 	a.scanMu.Lock()
 	defer a.scanMu.Unlock()
 	if source == a.scanRoot || a.scanDirs[source] == nil || !validMoveName(filepath.Base(source)) ||
@@ -270,7 +308,7 @@ func (a *App) MoveFolder(source, target string) (string, error) {
 	if !info.IsDir() || !os.SameFile(info, a.scanDirs[source]) {
 		return "", errors.New("源目录已变化，请重新扫描")
 	}
-	dest := filepath.Join(target, filepath.Base(source))
+	dest := filepath.Join(target, name)
 	if dest == source {
 		return source, nil
 	}
